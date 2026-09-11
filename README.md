@@ -1,0 +1,116 @@
+# AuthentiScan
+
+**An AI-generated content and deepfake detector** — upload an image or video, tell it what to check for, and get a verdict from a real trained model, with a Grad-CAM heatmap showing exactly what it looked at.
+
+[![CI](https://github.com/Umar-khan6/ai-deepfake-detector/actions/workflows/ci.yml/badge.svg)](https://github.com/Umar-khan6/ai-deepfake-detector/actions/workflows/ci.yml)
+
+## Why this exists
+
+Most "AI detector" demos either run a black-box model with no visibility into accuracy, or — worse — fake the analysis entirely (client-side canvas tricks dressed up as "forensics"). This project takes the opposite approach on both counts: every verdict comes from a real ResNet18/GRU model that ran on your upload, and every accuracy number in this README is a measured result on held-out data, documented (including the ones that didn't pan out) in [`MODEL_CARD.md`](./MODEL_CARD.md).
+
+## What it detects
+
+| Category | Media type | Model | Measured accuracy |
+|---|---|---|---|
+| AI-generated images | Image | ResNet18 (2-class) | 84.95% (approximate — see caveat below) |
+| Deepfake / face-swap | Video | ResNet18 backbone + temporal GRU (3-class) | **93.50%** video-level accuracy, ROC-AUC 0.988 |
+| AI-generated video | Video | ResNet18 (2-class) | 96.75% |
+
+The frontend makes you pick a category explicitly — it won't guess, and it won't run a video-model check on an image (or vice versa). Uploading a file that doesn't match the selected category returns a clear error instead of a fabricated result.
+
+> The image-model number is flagged "approximate" because its original train/val split wasn't seeded/saved — it's an optimistic upper bound, not a guarantee. This kind of caveat is exactly why `MODEL_CARD.md` exists: full lineage, known data issues, and every experiment (including the ones that didn't work) are documented there, not hidden.
+
+## How it works
+
+1. **Upload** — an image or video, through the React frontend
+2. **Pick a category** — which of the three detectors above should run
+3. **Real inference** — the FastAPI backend validates the file is genuinely the type it claims to be (never trusts the client), then runs the actual PyTorch model:
+   - Video verdicts for deepfake/face-swap come from a **temporal GRU** sitting on top of per-frame CNN features — it sees the whole sampled frame sequence at once, not just an average of independent per-frame guesses (this measurably beat naive averaging: 92.00% → 93.50%, see `MODEL_CARD.md`)
+   - A **Grad-CAM heatmap** is generated on the most relevant frame, highlighting the region that most influenced the decision
+4. **Result** — verdict, confidence, a per-class probability breakdown, the heatmap, and a plain-language explanation, all saved to your account history
+
+## Tech stack
+
+- **Backend:** FastAPI, SQLAlchemy (SQLite), JWT auth (`python-jose` + `passlib`/`bcrypt`), PyTorch/torchvision, OpenCV, Grad-CAM (`pytorch-grad-cam`)
+- **Frontend:** React 19, React Router v7, Framer Motion, Lucide icons, Axios
+- **Testing:** pytest (backend, real-model integration tests) + Jest/React Testing Library (frontend)
+- **CI:** GitHub Actions — see the badge above
+
+## Project structure
+
+```
+backend/              FastAPI app (auth, /analyze/image, /analyze/video, history)
+  tests/              pytest suite — real inference, isolated test DB/uploads
+frontend/             React app (landing page, auth, analyze dashboard)
+  src/pages/           Landing, Login, Signup, Dashboard
+archive/               Superseded models kept for reference, not used in production
+checkpoints*/          Active trained model weights (gitignored — see Setup)
+*.py (root)            Data download/prep/training/eval scripts
+evaluate_models.py     Unified evaluation harness for every checkpoint
+MODEL_CARD.md          Full model lineage, eval numbers, and experiment log
+```
+
+## Getting started
+
+### Prerequisites
+- Python 3.11+ with a virtual environment
+- Node.js 18+ / npm
+- Trained model checkpoints (see note below — these are large binaries and not in this repo)
+
+### 1. Backend
+
+```bash
+cd backend
+pip install -r ../requirements.txt
+cp .env.example .env   # then set a real JWT_SECRET_KEY (command is in the file)
+python -m uvicorn main:app --reload --port 8000
+```
+
+The backend expects trained checkpoints at `checkpoints/`, `checkpoints_video_v2/`, `checkpoints_video_v2_temporal/`, and `checkpoints_video_synthetic/` (relative to the project root) — these are gitignored (hundreds of MB, not suited to git). Without them, the server still starts, but returns a `503` on analysis endpoints instead of crashing (this is what lets CI run without them — see `MODEL_CARD.md` and `backend/tests/test_api.py`).
+
+### 2. Frontend
+
+```bash
+cd frontend
+npm install
+npm start
+```
+
+Opens `http://localhost:3000`, talking to the backend at `http://localhost:8000`.
+
+## Running the tests
+
+```bash
+# Backend — real model inference, isolated test DB/uploads (never touches your real data)
+cd backend
+pytest tests/ -v
+
+# Frontend
+cd frontend
+npx react-scripts test --watchAll=false
+npm run build   # production build check
+```
+
+CI runs both automatically on every push — see `.github/workflows/ci.yml`. Note the backend suite adapts to whether checkpoints are present: locally (with real weights) all tests run against real inference; in CI (no weights, by design) the model-dependent tests skip cleanly while auth/validation tests still run for real.
+
+## API overview
+
+| Endpoint | Method | Auth | Purpose |
+|---|---|---|---|
+| `/signup`, `/login` | POST | — | Account creation, JWT issuance |
+| `/analyze/image` | POST | ✅ | AI-generated-image detection |
+| `/analyze/video` | POST | ✅ | `detection_type` = `deepfake` or `ai_generated` |
+| `/my-uploads` | GET | ✅ | Per-user analysis history |
+
+## Known limitations
+
+- Trained on FaceForensics++ (deepfake/face-swap) and DeepAction (AI-generated video vs. Pexels footage) — narrower and smaller than production-scale benchmarks, so expect weaker generalization to manipulation methods or generators not represented in training
+- The image detector's accuracy figure is approximate (see caveat above)
+- No production deployment/hosting config yet — this is a local-dev setup
+- Full experiment history, including approaches that were tried and *not* adopted (face-cropping didn't net out as a win), is in `MODEL_CARD.md` — worth reading before trusting any single number here
+
+## Acknowledgments
+
+- [FaceForensics++](https://github.com/ondyari/FaceForensics) — deepfake/face-swap training data
+- [DeepAction](https://huggingface.co/datasets/faridlab/deepaction_v1) — AI-generated video training data
+- [DeepfakeBench](https://github.com/SCLBD/DeepfakeBench) — vendored as a reference benchmark suite (not currently wired into the training pipeline)
