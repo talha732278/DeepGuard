@@ -1,0 +1,40 @@
+import axios from 'axios';
+
+const API_URL = 'http://localhost:8000';
+
+export const signup = (email, password) =>
+  axios.post(`${API_URL}/signup`, { email, password });
+
+export const login = async (email, password) => {
+  const form = new URLSearchParams();
+  form.append('username', email);
+  form.append('password', password);
+  const res = await axios.post(`${API_URL}/login`, form);
+  localStorage.setItem('token', res.data.access_token);
+  return res.data;
+};
+
+const authHeader = () => ({
+  headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+});
+
+export const analyzeImage = (file) => {
+  const formData = new FormData();
+  formData.append('file', file);
+  return axios.post(`${API_URL}/analyze/image`, formData, authHeader());
+};
+
+export const analyzeVideo = (file, detectionType) => {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('detection_type', detectionType);
+  return axios.post(`${API_URL}/analyze/video`, formData, authHeader());
+};
+
+// Pull FastAPI's error detail out of a failed request, falling back to a
+// generic message — used so real backend errors (invalid file, wrong
+// category, etc.) reach the user instead of a silent/generic failure.
+export const getErrorMessage = (err, fallback = 'Something went wrong. Please try again.') =>
+  err.response?.data?.detail || fallback;
+
+export const getMyUploads = () => axios.get(`${API_URL}/my-uploads`, authHeader());

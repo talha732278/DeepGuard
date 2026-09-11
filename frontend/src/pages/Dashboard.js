@@ -1,0 +1,310 @@
+import { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Image as ImageIcon, Film, UploadCloud, LogOut, AlertTriangle } from 'lucide-react';
+import { analyzeImage, analyzeVideo, getMyUploads, getErrorMessage } from '../api';
+
+const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png'];
+const VIDEO_EXTENSIONS = ['mp4', 'mov', 'avi'];
+
+function Dashboard({ onLogout }) {
+  const [mediaType, setMediaType] = useState('image');
+  const [detectionType, setDetectionType] = useState('deepfake'); // video only
+  const [file, setFile] = useState(null);
+  const [fileName, setFileName] = useState('');
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  const [history, setHistory] = useState([]);
+  const [loading, setLoading] = useState(false);
+
+  const loadHistory = async () => {
+    try {
+      const res = await getMyUploads();
+      setHistory(res.data);
+    } catch (err) {}
+  };
+
+  useEffect(() => { loadHistory(); }, []);
+
+  const resetSelection = () => {
+    setFile(null);
+    setFileName('');
+    setResult(null);
+    setError('');
+  };
+
+  const handleMediaTypeChange = (type) => {
+    setMediaType(type);
+    resetSelection();
+    if (type === 'video') setDetectionType('deepfake');
+  };
+
+  const handleFileChange = (e) => {
+    const f = e.target.files[0];
+    setResult(null);
+    setError('');
+    if (!f) {
+      setFile(null);
+      setFileName('');
+      return;
+    }
+
+    const ext = f.name.split('.').pop().toLowerCase();
+    const allowed = mediaType === 'image' ? IMAGE_EXTENSIONS : VIDEO_EXTENSIONS;
+    if (!allowed.includes(ext)) {
+      setFile(null);
+      setFileName('');
+      setError(
+        `That file doesn't match "${mediaType}" (expected .${allowed.join(', .')}). ` +
+        `Choose a matching file, or switch the media type above if you meant to upload a ${mediaType === 'image' ? 'video' : 'image'}.`
+      );
+      return;
+    }
+    setFile(f);
+    setFileName(f.name);
+  };
+
+  const handleAnalyze = async () => {
+    if (!file) return;
+    setLoading(true);
+    setResult(null);
+    setError('');
+    try {
+      const res = mediaType === 'image'
+        ? await analyzeImage(file)
+        : await analyzeVideo(file, detectionType);
+      setResult(res.data);
+      loadHistory();
+    } catch (err) {
+      setError(getErrorMessage(err, 'Analysis failed. Please try again.'));
+    }
+    setLoading(false);
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('token');
+    onLogout();
+    window.location.href = '/login';
+  };
+
+  const badgeClass = (verdict) => {
+    if (!verdict) return '';
+    const v = verdict.toLowerCase();
+    if (v === 'real') return 'real';
+    if (v === 'deepfake') return 'deepfake';
+    if (v === 'faceswap') return 'faceswap';
+    if (v === 'ai-generated') return 'ai-generated';
+    if (v === 'fake') return 'fake';
+    return '';
+  };
+
+  const detectionLabel = (item) => {
+    if (item.media_type === 'image') return 'AI-Generated Image Check';
+    if (item.detection_type === 'ai_generated') return 'AI-Generated Video Check';
+    return 'Deepfake / Face-Swap Check';
+  };
+
+  const heatmapUrl = (path) => {
+    if (!path) return null;
+    const filename = path.split(/[/\\]/).pop();
+    return `http://localhost:8000/uploads/${filename}`;
+  };
+
+  const sigKind = (key) => {
+    if (key === 'real') return 'real';
+    if (key === 'ai_generated') return 'mid';
+    return 'bad'; // deepfake, faceswap, fake
+  };
+
+  const sigLabel = (key) => key.replace('_', '-').toUpperCase();
+
+  return (
+    <div className="dashboard-wrapper">
+      <motion.div
+        className="dashboard-header"
+        initial={{ opacity: 0, y: -12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5 }}
+      >
+        <div>
+          <h1>AuthentiScan</h1>
+          <div className="tagline">Detect AI-generated images and videos</div>
+        </div>
+        <button className="logout-btn" onClick={handleLogout}>
+          <LogOut size={14} style={{ verticalAlign: -2, marginRight: 6 }} />Log Out
+        </button>
+      </motion.div>
+
+      <motion.div
+        className="card"
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5, delay: 0.1 }}
+      >
+        <h2>Analyze new content</h2>
+
+        <div className="step-block">
+          <div className="step-label"><span className="step-num">1</span> What are you checking?</div>
+          <div className="type-toggle">
+            <button
+              type="button"
+              className={`type-btn ${mediaType === 'image' ? 'active' : ''}`}
+              onClick={() => handleMediaTypeChange('image')}
+            >
+              <ImageIcon size={17} /> Image
+            </button>
+            <button
+              type="button"
+              className={`type-btn ${mediaType === 'video' ? 'active' : ''}`}
+              onClick={() => handleMediaTypeChange('video')}
+            >
+              <Film size={17} /> Video
+            </button>
+          </div>
+        </div>
+
+        <div className="step-block">
+          <div className="step-label"><span className="step-num">2</span> What should we check for?</div>
+          {mediaType === 'image' ? (
+            <div className="detection-pill detection-pill-fixed">AI-Generated Image Detection</div>
+          ) : (
+            <div className="detection-options">
+              <button
+                type="button"
+                className={`detection-pill ${detectionType === 'deepfake' ? 'active' : ''}`}
+                onClick={() => { setDetectionType('deepfake'); setResult(null); setError(''); }}
+              >
+                Deepfake / Face-Swap
+              </button>
+              <button
+                type="button"
+                className={`detection-pill ${detectionType === 'ai_generated' ? 'active' : ''}`}
+                onClick={() => { setDetectionType('ai_generated'); setResult(null); setError(''); }}
+              >
+                AI-Generated Video
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="step-block">
+          <div className="step-label"><span className="step-num">3</span> Upload your file</div>
+          <div className="upload-controls">
+            <label className={`file-input-label ${fileName ? 'has-file' : ''}`}>
+              <UploadCloud size={16} style={{ verticalAlign: -3, marginRight: 8, opacity: 0.7 }} />
+              {fileName || `Choose ${mediaType} file (.${(mediaType === 'image' ? IMAGE_EXTENSIONS : VIDEO_EXTENSIONS).join(', .')})`}
+              <input
+                type="file"
+                onChange={handleFileChange}
+                accept={mediaType === 'image' ? 'image/*' : 'video/*'}
+              />
+            </label>
+            <button className="analyze-btn" onClick={handleAnalyze} disabled={loading || !file}>
+              {loading && <span className="spinner" />}
+              {loading ? 'Analyzing...' : 'Analyze'}
+            </button>
+          </div>
+        </div>
+
+        <AnimatePresence>
+          {error && (
+            <motion.div
+              className="error-message analyze-error"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.25 }}
+            >
+              <AlertTriangle size={14} style={{ verticalAlign: -2, marginRight: 6 }} />{error}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {result && (
+            <motion.div
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+            >
+              <div className={`result-banner ${badgeClass(result.verdict)}`}>
+                <div>
+                  <div className="result-check-label">{detectionLabel(result)}</div>
+                  <div className={`verdict-badge ${badgeClass(result.verdict)}`}>{result.verdict}</div>
+                  <div className="confidence-text">Confidence {result.confidence.toFixed(1)}%</div>
+                </div>
+
+                {result.class_scores && (
+                  <div className="signal-readout">
+                    {Object.entries(result.class_scores)
+                      .sort((a, b) => b[1] - a[1])
+                      .map(([key, pct]) => (
+                        <div className="sig-row" key={key}>
+                          <div className="sig-top">
+                            <span>{sigLabel(key)}</span>
+                            <b>{pct.toFixed(1)}%</b>
+                          </div>
+                          <div className="sig-track">
+                            <div
+                              className={`sig-fill ${sigKind(key)}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
+
+                {result.explanation && (
+                  <div className="report-detail">
+                    <h3>Detection Report</h3>
+                    <p>{result.explanation}</p>
+                    {result.heatmap_path && (
+                      <>
+                        <div className="heatmap-frame">
+                          <img src={heatmapUrl(result.heatmap_path)} alt="Detection heatmap" />
+                        </div>
+                        <p className="heatmap-caption">
+                          Highlighted (warm-colored) regions show where the model focused most when making its decision.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </motion.div>
+
+      <motion.div
+        className="card"
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5, delay: 0.2 }}
+      >
+        <h2>Your Upload History</h2>
+        {history.length === 0 ? (
+          <div className="empty-state">No uploads yet — analyze something above to get started.</div>
+        ) : (
+          <table>
+            <thead>
+              <tr><th>Check</th><th>Verdict</th><th>Confidence</th><th>Date</th></tr>
+            </thead>
+            <tbody>
+              {history.map(item => (
+                <tr key={item.id}>
+                  <td>{detectionLabel(item)}</td>
+                  <td><span className={`badge ${badgeClass(item.verdict)}`}>{item.verdict}</span></td>
+                  <td>{item.confidence.toFixed(1)}%</td>
+                  <td>{new Date(item.uploaded_at).toLocaleString()}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </motion.div>
+    </div>
+  );
+}
+
+export default Dashboard;

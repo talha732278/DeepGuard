@@ -1,0 +1,54 @@
+# Environments
+venv/
+venv_deepaction/
+.env
+
+# Datasets and generated frames (large, regenerable via the prep scripts)
+sample_data/
+video_data/
+video_datasets/
+video_frames/
+video_frames_flat/
+video_frames_synthetic/
+video_frames_synthetic_clean/
+video_frames_v2_clean/
+video_frames_v2_clean_faces/
+test_extract_output/
+
+# Extracted feature caches (regenerable via extract_video_features.py)
+video_features_train.pt
+video_features_val.pt
+
+# Trained model weights (large binaries)
+checkpoints/
+checkpoints_video_synthetic/
+checkpoints_video_v2/
+checkpoints_video_v2_faces/
+checkpoints_video_v2_temporal/
+
+# Archived/superseded models — see MODEL_CARD.md (large, not deleted for
+# safety since there's no git history here to recover them from)
+archive/
+
+# Backend runtime data
+backend/app.db
+backend/uploads/
+backend/__pycache__/
+
+# Eval artifacts
+eval_results.json
+
+# Python
+__pycache__/
+*.pyc
+
+# Claude Code session-local files
+.claude/
+
+# Frontend
+frontend/node_modules/
+frontend/build/
+
+# Vendored third-party benchmark repo (has its own git history; not used
+# by our pipeline — see MODEL_CARD.md)
+DeepfakeBench/

@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  backend:
+    name: Backend tests (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      # opencv-python needs libGL at import time, which headless CI
+      # runners don't have by default.
+      - name: Install system dependencies for OpenCV
+        run: sudo apt-get update && sudo apt-get install -y libgl1
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      # Trained model checkpoints (hundreds of MB each) are gitignored and
+      # not present here. main.py loads them defensively (None + a 503 at
+      # request time if missing), so the suite still runs: tests that need
+      # real inference skip themselves via `skipif(not os.path.exists(...))`,
+      # while auth, validation, and error-path tests run for real. See
+      # MODEL_CARD.md and backend/tests/test_api.py.
+      - name: Run backend tests
+        env:
+          JWT_SECRET_KEY: ci-test-secret-key-not-for-production
+        working-directory: backend
+        run: pytest tests/ -v
+
+  frontend:
+    name: Frontend tests + build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npx react-scripts test --watchAll=false
+
+      - name: Verify production build succeeds
+        working-directory: frontend
+        run: npm run build

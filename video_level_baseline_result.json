@@ -1,0 +1,31 @@
+{
+  "n_samples": 200,
+  "classes": [
+    "deepfake",
+    "faceswap",
+    "real"
+  ],
+  "accuracy_pct": 92.0,
+  "precision_macro_pct": 90.95,
+  "recall_macro_pct": 92.33,
+  "f1_macro_pct": 91.27,
+  "roc_auc": 0.9757,
+  "confusion_matrix": [
+    [
+      49,
+      0,
+      1
+    ],
+    [
+      6,
+      44,
+      0
+    ],
+    [
+      6,
+      3,
+      91
+    ]
+  ],
+  "status": "video-level naive-median-aggregation baseline (same whole-frame CNN, same 200 val videos as the GRU comparison)"
+}

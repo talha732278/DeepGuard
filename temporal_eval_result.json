@@ -1,0 +1,31 @@
+{
+  "n_samples": 200,
+  "classes": [
+    "deepfake",
+    "faceswap",
+    "real"
+  ],
+  "accuracy_pct": 93.5,
+  "precision_macro_pct": 92.84,
+  "recall_macro_pct": 93.0,
+  "f1_macro_pct": 92.8,
+  "roc_auc": 0.9881,
+  "confusion_matrix": [
+    [
+      49,
+      1,
+      0
+    ],
+    [
+      3,
+      43,
+      4
+    ],
+    [
+      3,
+      2,
+      95
+    ]
+  ],
+  "status": "CLEAN (video-level split, per-video temporal GRU classifier, frozen whole-frame-baseline CNN features)"
+}

@@ -1,0 +1,126 @@
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import Dashboard from './Dashboard';
+import { analyzeImage, analyzeVideo, getMyUploads } from '../api';
+
+jest.mock('../api', () => ({
+  analyzeImage: jest.fn(),
+  analyzeVideo: jest.fn(),
+  getMyUploads: jest.fn(),
+  getErrorMessage: (err, fallback) => err?.response?.data?.detail || fallback,
+}));
+
+function makeFile(name, type) {
+  return new File(['dummy content'], name, { type });
+}
+
+beforeEach(() => {
+  analyzeImage.mockReset();
+  analyzeVideo.mockReset();
+  getMyUploads.mockReset();
+  getMyUploads.mockResolvedValue({ data: [] });
+});
+
+test('defaults to Image with the fixed AI-Generated Image Detection option', async () => {
+  render(<Dashboard onLogout={jest.fn()} />);
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+  expect(screen.getByText('AI-Generated Image Detection')).toBeInTheDocument();
+  expect(screen.queryByText('Deepfake / Face-Swap')).not.toBeInTheDocument();
+});
+
+test('switching to Video reveals the two selectable detection categories', async () => {
+  render(<Dashboard onLogout={jest.fn()} />);
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  fireEvent.click(screen.getByText(/^Video$/));
+  expect(screen.getByText('Deepfake / Face-Swap')).toBeInTheDocument();
+  expect(screen.getByText('AI-Generated Video')).toBeInTheDocument();
+});
+
+test('uploading a mismatched file type shows a validation error and blocks analysis', async () => {
+  render(<Dashboard onLogout={jest.fn()} />);
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  // mediaType is "image" by default — pick an .mp4 file, which shouldn't be accepted
+  const input = document.querySelector('input[type="file"]');
+  const videoFile = makeFile('clip.mp4', 'video/mp4');
+  fireEvent.change(input, { target: { files: [videoFile] } });
+
+  expect(await screen.findByText(/doesn't match "image"/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /analyze/i })).toBeDisabled();
+  expect(analyzeImage).not.toHaveBeenCalled();
+});
+
+test('a matching file enables Analyze, and a successful scan renders the real verdict and signal readout', async () => {
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 1,
+      media_type: 'image',
+      detection_type: 'ai_generated',
+      verdict: 'FAKE',
+      confidence: 97.5,
+      class_scores: { fake: 97.5, real: 2.5 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+    },
+  });
+
+  render(<Dashboard onLogout={jest.fn()} />);
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+
+  const analyzeBtn = screen.getByRole('button', { name: /analyze/i });
+  expect(analyzeBtn).not.toBeDisabled();
+  fireEvent.click(analyzeBtn);
+
+  // "FAKE" appears both as the verdict badge and as a signal-readout label
+  // (class_scores.fake), so scope the query to the verdict badge specifically.
+  expect(await screen.findByText('FAKE', { selector: '.verdict-badge' })).toBeInTheDocument();
+  expect(screen.getByText(/Confidence 97.5%/)).toBeInTheDocument();
+  expect(screen.getByText('97.5%', { selector: 'b' })).toBeInTheDocument();
+  expect(analyzeImage).toHaveBeenCalledTimes(1);
+});
+
+test('a failed scan shows the real backend error, not a generic message', async () => {
+  analyzeImage.mockRejectedValueOnce({
+    response: { data: { detail: "This doesn't look like a valid image file. Please upload a JPG or PNG image." } },
+  });
+
+  render(<Dashboard onLogout={jest.fn()} />);
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  expect(await screen.findByText(/doesn't look like a valid image file/i)).toBeInTheDocument();
+});
+
+test('video analysis sends the selected detection_type to the real API', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 2,
+      media_type: 'video',
+      detection_type: 'ai_generated',
+      verdict: 'AI-GENERATED',
+      confidence: 88.1,
+      class_scores: { ai_generated: 88.1, real: 11.9 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+    },
+  });
+
+  render(<Dashboard onLogout={jest.fn()} />);
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  fireEvent.click(screen.getByText(/^Video$/));
+  fireEvent.click(screen.getByText('AI-Generated Video'));
+
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await waitFor(() => expect(analyzeVideo).toHaveBeenCalledWith(expect.any(File), 'ai_generated'));
+  expect(await screen.findByText('AI-GENERATED', { selector: '.verdict-badge' })).toBeInTheDocument();
+});

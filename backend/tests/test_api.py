@@ -1,0 +1,213 @@
+"""
+API tests against the real trained models (no mocking of inference) — these
+are integration tests that prove the backend actually runs real ResNet18 /
+GRU inference end-to-end, not a stub. They use an isolated test database and
+upload directory (see conftest.py), so they never touch real user data.
+"""
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+
+from main import app
+
+client = TestClient(app)
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+SAMPLE_IMAGE = os.path.join(PROJECT_ROOT, "sample_data", "fake", "fake_10.jpg")
+DEEPFAKE_VIDEO = os.path.join(
+    PROJECT_ROOT, "video_datasets", "FaceForensics", "manipulated_sequences",
+    "FaceSwap", "c23", "videos", "004_982.mp4",
+)
+REAL_VIDEO = os.path.join(
+    PROJECT_ROOT, "video_datasets", "FaceForensics", "original_sequences",
+    "youtube", "c23", "videos", "010.mp4",
+)
+AI_GENERATED_VIDEO = os.path.join(
+    PROJECT_ROOT, "video_datasets", "DeepAction", "fake", "BDAnimateDiffLightning_12_e.mp4",
+)
+
+
+def _unique_email(tag):
+    return f"pytest_{tag}_{os.urandom(4).hex()}@example.com"
+
+
+def _signup_and_login(tag="user", password="TestPass123"):
+    email = _unique_email(tag)
+    resp = client.post("/signup", json={"email": email, "password": password})
+    assert resp.status_code == 200, resp.text
+    resp = client.post("/login", data={"username": email, "password": password})
+    assert resp.status_code == 200, resp.text
+    token = resp.json()["access_token"]
+    return email, {"Authorization": f"Bearer {token}"}
+
+
+# ---------- auth ----------
+
+def test_signup_then_login_succeeds():
+    email, headers = _signup_and_login("login")
+    assert "Authorization" in headers
+
+
+def test_signup_duplicate_email_rejected():
+    email = _unique_email("dup")
+    resp1 = client.post("/signup", json={"email": email, "password": "abc12345"})
+    assert resp1.status_code == 200
+    resp2 = client.post("/signup", json={"email": email, "password": "abc12345"})
+    assert resp2.status_code == 400
+
+
+def test_login_wrong_password_rejected():
+    email = _unique_email("wrongpw")
+    client.post("/signup", json={"email": email, "password": "correct-password"})
+    resp = client.post("/login", data={"username": email, "password": "wrong-password"})
+    assert resp.status_code == 401
+
+
+def test_analyze_image_requires_auth():
+    # Auth is checked before any file content, so this doesn't need a real
+    # image or a loaded model — just proves the endpoint is auth-gated.
+    resp = client.post("/analyze/image", files={"file": ("whatever.jpg", b"irrelevant bytes", "image/jpeg")})
+    assert resp.status_code == 401
+
+
+# ---------- real image analysis ----------
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_analyze_image_real_model_inference():
+    _, headers = _signup_and_login("img")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        resp = client.post(
+            "/analyze/image", headers=headers,
+            files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["verdict"] in ("FAKE", "REAL")
+    assert 0 <= data["confidence"] <= 100
+    assert data["media_type"] == "image"
+    assert data["detection_type"] == "ai_generated"
+    assert set(data["class_scores"].keys()) == {"fake", "real"}
+    assert abs(sum(data["class_scores"].values()) - 100) < 0.5
+    assert data["heatmap_path"]
+    assert data["explanation"]
+
+
+def test_analyze_image_rejects_non_image_file():
+    _, headers = _signup_and_login("badimg")
+    resp = client.post(
+        "/analyze/image", headers=headers,
+        files={"file": ("not_an_image.txt", b"this is definitely not an image", "text/plain")},
+    )
+    assert resp.status_code == 400
+    assert "valid image" in resp.json()["detail"].lower()
+
+
+# ---------- real video analysis ----------
+
+@pytest.mark.skipif(not os.path.exists(DEEPFAKE_VIDEO), reason="sample video not present on this machine")
+def test_analyze_video_deepfake_real_model_inference():
+    _, headers = _signup_and_login("vid_deepfake")
+    with open(DEEPFAKE_VIDEO, "rb") as f:
+        resp = client.post(
+            "/analyze/video", headers=headers,
+            files={"file": ("004_982.mp4", f, "video/mp4")},
+            data={"detection_type": "deepfake"},
+        )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["verdict"] in ("DEEPFAKE", "FACESWAP", "REAL")
+    assert data["detection_type"] == "deepfake"
+    assert set(data["class_scores"].keys()) == {"deepfake", "faceswap", "real"}
+    assert abs(sum(data["class_scores"].values()) - 100) < 0.5
+
+
+@pytest.mark.skipif(not os.path.exists(REAL_VIDEO), reason="sample video not present on this machine")
+def test_analyze_video_real_footage_via_deepfake_check():
+    """Sanity check: real (unmanipulated) footage should not always be
+    flagged — verdict must at least be a legal class, not an error."""
+    _, headers = _signup_and_login("vid_real")
+    with open(REAL_VIDEO, "rb") as f:
+        resp = client.post(
+            "/analyze/video", headers=headers,
+            files={"file": ("010.mp4", f, "video/mp4")},
+            data={"detection_type": "deepfake"},
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["verdict"] in ("DEEPFAKE", "FACESWAP", "REAL")
+
+
+@pytest.mark.skipif(not os.path.exists(AI_GENERATED_VIDEO), reason="sample video not present on this machine")
+def test_analyze_video_ai_generated_real_model_inference():
+    _, headers = _signup_and_login("vid_aigen")
+    with open(AI_GENERATED_VIDEO, "rb") as f:
+        resp = client.post(
+            "/analyze/video", headers=headers,
+            files={"file": ("BDAnimateDiffLightning_12_e.mp4", f, "video/mp4")},
+            data={"detection_type": "ai_generated"},
+        )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["verdict"] in ("AI-GENERATED", "REAL")
+    assert data["detection_type"] == "ai_generated"
+    assert set(data["class_scores"].keys()) == {"ai_generated", "real"}
+
+
+def test_analyze_video_rejects_invalid_detection_type():
+    # detection_type is validated before the file is even touched, so this
+    # doesn't need a real video or a loaded model.
+    _, headers = _signup_and_login("badtype")
+    resp = client.post(
+        "/analyze/video", headers=headers,
+        files={"file": ("whatever.mp4", b"irrelevant bytes", "video/mp4")},
+        data={"detection_type": "not_a_real_category"},
+    )
+    assert resp.status_code == 400
+    assert "detection_type" in resp.json()["detail"]
+
+
+def test_analyze_video_rejects_non_video_file():
+    _, headers = _signup_and_login("badvid")
+    resp = client.post(
+        "/analyze/video", headers=headers,
+        files={"file": ("not_a_video.txt", b"this is definitely not a video", "text/plain")},
+        data={"detection_type": "deepfake"},
+    )
+    assert resp.status_code == 400
+    assert "valid video" in resp.json()["detail"].lower()
+
+
+# ---------- history ----------
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_my_uploads_lists_analysis_history():
+    _, headers = _signup_and_login("history")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        client.post(
+            "/analyze/image", headers=headers,
+            files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    resp = client.get("/my-uploads", headers=headers)
+    assert resp.status_code == 200
+    uploads = resp.json()
+    assert isinstance(uploads, list)
+    assert len(uploads) == 1
+    assert uploads[0]["media_type"] == "image"
+
+
+def test_my_uploads_requires_auth():
+    resp = client.get("/my-uploads")
+    assert resp.status_code == 401
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_my_uploads_isolated_per_user():
+    _, headers_a = _signup_and_login("isoA")
+    _, headers_b = _signup_and_login("isoB")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        client.post("/analyze/image", headers=headers_a, files={"file": ("fake_10.jpg", f, "image/jpeg")})
+
+    resp_a = client.get("/my-uploads", headers=headers_a)
+    resp_b = client.get("/my-uploads", headers=headers_b)
+    assert len(resp_a.json()) == 1
+    assert len(resp_b.json()) == 0

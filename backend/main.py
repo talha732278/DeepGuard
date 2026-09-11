@@ -1,0 +1,428 @@
+from fastapi import FastAPI, Depends, Form, HTTPException, UploadFile, File
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import OAuth2PasswordRequestForm
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import inspect, text
+from sqlalchemy.orm import Session
+import os, shutil, torch, torch.nn as nn
+from torchvision import transforms, models as tv_models
+from PIL import Image, UnidentifiedImageError
+import cv2
+import numpy as np
+from pytorch_grad_cam import GradCAM
+from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
+from pytorch_grad_cam.utils.image import show_cam_on_image
+
+import models, schemas, auth
+from database import engine, get_db, Base
+
+Base.metadata.create_all(bind=engine)
+
+# Lightweight migration: add detection_type to an existing uploads table
+# from before this column existed, without touching existing rows.
+_inspector = inspect(engine)
+if "uploads" in _inspector.get_table_names():
+    existing_cols = {c["name"] for c in _inspector.get_columns("uploads")}
+    if "detection_type" not in existing_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE uploads ADD COLUMN detection_type VARCHAR"))
+            conn.commit()
+    if "class_scores" not in existing_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE uploads ADD COLUMN class_scores JSON"))
+            conn.commit()
+
+app = FastAPI()
+
+allowed_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+UPLOAD_DIR = "uploads"
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+def load_model(path, num_classes):
+    """Returns None (with a warning) instead of crashing when the checkpoint
+    file isn't present — trained weights are large binaries kept out of git,
+    so CI environments won't have them. Endpoints check for None and return
+    a 503 rather than attempting inference without a real model."""
+    if not os.path.exists(path):
+        print(f"WARNING: checkpoint not found at {path} — this model will be unavailable.")
+        return None
+    model = tv_models.resnet18(weights=None)
+    model.fc = nn.Sequential(nn.Dropout(0.5), nn.Linear(model.fc.in_features, num_classes))
+    model.load_state_dict(torch.load(path, map_location=device))
+    model.to(device)
+    model.eval()
+    return model
+
+def load_feature_extractor(path):
+    """Same backbone as load_model, but with the classifier head stripped —
+    used to feed frame sequences into the temporal GRU instead of averaging
+    independent per-frame classifier outputs."""
+    if not os.path.exists(path):
+        return None
+    model = tv_models.resnet18(weights=None)
+    model.fc = nn.Sequential(nn.Dropout(0.5), nn.Linear(model.fc.in_features, 3))
+    model.load_state_dict(torch.load(path, map_location=device))
+    model.fc = nn.Identity()
+    model.to(device)
+    model.eval()
+    return model
+
+class TemporalClassifier(nn.Module):
+    """GRU over a video's per-frame CNN features. Phase 2 result: 93.50%
+    video-level accuracy vs. 92.00% for the naive median-of-per-frame-probs
+    baseline on the same 200 held-out FaceForensics videos (both using the
+    same frozen manipulation_model backbone) — measurably better at using
+    the whole frame sequence instead of treating frames independently."""
+
+    def __init__(self, input_size=512, hidden_size=128, num_classes=3):
+        super().__init__()
+        self.gru = nn.GRU(input_size, hidden_size, num_layers=1, batch_first=True)
+        self.dropout = nn.Dropout(0.3)
+        self.fc = nn.Linear(hidden_size, num_classes)
+
+    def forward(self, x):
+        _, h_n = self.gru(x)
+        h = self.dropout(h_n.squeeze(0))
+        return self.fc(h)
+
+image_model = load_model("../checkpoints/best_model.pth", 2)
+manipulation_model = load_model("../checkpoints_video_v2/best_model.pth", 3)
+synthetic_model = load_model("../checkpoints_video_synthetic/best_model.pth", 2)
+
+manipulation_feature_extractor = load_feature_extractor("../checkpoints_video_v2/best_model.pth")
+
+_temporal_gru_path = "../checkpoints_video_v2_temporal/best_model.pth"
+if os.path.exists(_temporal_gru_path):
+    temporal_gru = TemporalClassifier(num_classes=3)
+    temporal_gru.load_state_dict(torch.load(_temporal_gru_path, map_location=device))
+    temporal_gru.to(device)
+    temporal_gru.eval()
+else:
+    print(f"WARNING: checkpoint not found at {_temporal_gru_path} — deepfake/faceswap detection will be unavailable.")
+    temporal_gru = None
+
+transform = transforms.Compose([
+    transforms.Resize((224, 224)),
+    transforms.ToTensor(),
+    transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+])
+
+MANIPULATION_CLASSES = ["deepfake", "faceswap", "real"]
+
+# --- Grad-CAM + explanation ---
+def generate_heatmap(model, pil_image, predicted_class_index, save_path):
+    img_resized = pil_image.resize((224, 224))
+    img_np = np.array(img_resized).astype(np.float32) / 255.0
+    tensor = transform(pil_image).unsqueeze(0).to(device)
+
+    target_layer = model.layer4[-1]
+    cam = GradCAM(model=model, target_layers=[target_layer])
+    grayscale_cam = cam(input_tensor=tensor, targets=[ClassifierOutputTarget(predicted_class_index)])[0, :]
+
+    visualization = show_cam_on_image(img_np, grayscale_cam, use_rgb=True)
+    cv2.imwrite(save_path, cv2.cvtColor(visualization, cv2.COLOR_RGB2BGR))
+
+    h, w = grayscale_cam.shape
+    regions = {
+        "upper-left": grayscale_cam[:h//2, :w//2].mean(),
+        "upper-right": grayscale_cam[:h//2, w//2:].mean(),
+        "lower-left": grayscale_cam[h//2:, :w//2].mean(),
+        "lower-right": grayscale_cam[h//2:, w//2:].mean(),
+        "center": grayscale_cam[h//4:3*h//4, w//4:3*w//4].mean(),
+    }
+    top_region = max(regions, key=regions.get)
+    overall_intensity = float(grayscale_cam.mean())
+
+    return {
+        "heatmap_path": save_path,
+        "focus_region": top_region,
+        "focus_intensity": round(overall_intensity, 3),
+    }
+
+def build_explanation(verdict, heatmap_info):
+    region = heatmap_info["focus_region"]
+    intensity = heatmap_info["focus_intensity"]
+
+    region_map = {
+        "center": "the central region of the frame, often where a face sits",
+        "upper-left": "the upper-left area of the frame",
+        "upper-right": "the upper-right area of the frame",
+        "lower-left": "the lower-left area of the frame",
+        "lower-right": "the lower-right area of the frame",
+    }
+
+    if verdict in ("FAKE", "DEEPFAKE", "FACESWAP", "AI-GENERATED"):
+        strength = "strong" if intensity > 0.4 else "moderate" if intensity > 0.2 else "subtle"
+        return (f"The model's decision was most influenced by {region_map[region]}, "
+                f"showing a {strength} concentration of visual patterns typically associated "
+                f"with AI-generated or manipulated content, such as texture inconsistencies, "
+                f"unnatural edges, or blending artifacts.")
+    else:
+        return (f"The model found no strong concentration of manipulation-associated patterns. "
+                f"Attention was relatively evenly distributed, consistent with authentic content.")
+
+def predict_image(model, pil_image):
+    tensor = transform(pil_image).unsqueeze(0).to(device)
+    with torch.no_grad():
+        probs = torch.softmax(model(tensor), dim=1)[0]
+    fake_score = probs[0].item()
+    verdict = "FAKE" if fake_score > 0.5 else "REAL"
+    confidence = fake_score if verdict == "FAKE" else (1 - fake_score)
+    class_scores = {"fake": round(fake_score * 100, 2), "real": round((1 - fake_score) * 100, 2)}
+    return verdict, confidence * 100, class_scores
+
+def extract_frames_from_video(path, max_frames=10):
+    """Sample up to max_frames evenly across the WHOLE video, not just its
+    first few seconds — a fixed every_n_frames stride only ever covered the
+    start of longer videos."""
+    cap = cv2.VideoCapture(path)
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    if total <= 0:
+        # Frame count unavailable (some codecs/containers) — fall back to a
+        # fixed stride over whatever frames we can read.
+        frames = []
+        count = 0
+        while len(frames) < max_frames:
+            ret, frame = cap.read()
+            if not ret:
+                break
+            if count % 15 == 0:
+                frames.append(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)))
+            count += 1
+        cap.release()
+        return frames
+
+    target_indices = set(np.linspace(0, total - 1, num=min(max_frames, total), dtype=int).tolist())
+    frames = []
+    idx = 0
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+        if idx in target_indices:
+            frames.append(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)))
+        idx += 1
+    cap.release()
+    return frames
+
+def is_valid_video_file(path):
+    """Server-side check that this is actually a readable video with at
+    least one decodable frame — never trust the client's declared type."""
+    cap = cv2.VideoCapture(path)
+    if not cap.isOpened():
+        cap.release()
+        return False
+    ret, _ = cap.read()
+    cap.release()
+    return ret
+
+def analyze_deepfake(frames, filename):
+    """Deepfake / face-swap detection: verdict comes from the temporal GRU
+    (Phase 2) over the manipulation CNN's per-frame features; the CNN's own
+    per-frame scores are kept only to choose which frame gets the heatmap."""
+    manip_scores = {c: [] for c in MANIPULATION_CLASSES}
+    frame_features = []
+    with torch.no_grad():
+        for f in frames:
+            tensor = transform(f).unsqueeze(0).to(device)
+            probs = torch.softmax(manipulation_model(tensor), dim=1)[0]
+            for i, c in enumerate(MANIPULATION_CLASSES):
+                manip_scores[c].append(probs[i].item())
+            frame_features.append(manipulation_feature_extractor(tensor).squeeze(0))
+
+    feat_seq = torch.stack(frame_features)  # [n_frames, 512]
+    if feat_seq.size(0) < 10:
+        pad = feat_seq[-1:].repeat(10 - feat_seq.size(0), 1)
+        feat_seq = torch.cat([feat_seq, pad], dim=0)
+    elif feat_seq.size(0) > 10:
+        feat_seq = feat_seq[:10]
+    with torch.no_grad():
+        gru_probs = torch.softmax(temporal_gru(feat_seq.unsqueeze(0)), dim=1)[0]
+    manip_avg = {c: gru_probs[i].item() for i, c in enumerate(MANIPULATION_CLASSES)}
+    manip_verdict = max(manip_avg, key=manip_avg.get)
+    manip_confidence = manip_avg[manip_verdict] * 100
+    final_verdict = "REAL" if manip_verdict == "real" else manip_verdict.upper()
+    class_index = MANIPULATION_CLASSES.index(manip_verdict)
+
+    worst_idx = manip_scores[manip_verdict].index(max(manip_scores[manip_verdict]))
+    worst_frame = frames[worst_idx]
+
+    heatmap_filename = f"heatmap_{filename}.jpg"
+    heatmap_path = os.path.join(UPLOAD_DIR, heatmap_filename)
+    heatmap_info = generate_heatmap(manipulation_model, worst_frame, class_index, heatmap_path)
+    explanation = build_explanation(final_verdict, heatmap_info)
+
+    return {
+        "verdict": final_verdict,
+        "confidence": manip_confidence,
+        "heatmap_path": heatmap_path,
+        "explanation": explanation,
+        "class_scores": {c: round(manip_avg[c] * 100, 2) for c in MANIPULATION_CLASSES},
+    }
+
+def analyze_ai_generated_video(frames, filename):
+    """AI-generated (synthetic) video detection — is this footage real,
+    camera-captured video, or produced by a generative model?"""
+    synth_scores = []
+    with torch.no_grad():
+        for f in frames:
+            tensor = transform(f).unsqueeze(0).to(device)
+            probs = torch.softmax(synthetic_model(tensor), dim=1)[0]
+            synth_scores.append(probs[0].item())
+    synth_avg = float(np.median(synth_scores))
+    is_synthetic = synth_avg > 0.5
+    final_verdict = "AI-GENERATED" if is_synthetic else "REAL"
+    final_confidence = (synth_avg if is_synthetic else (1 - synth_avg)) * 100
+    class_index = 0  # "fake"/synthetic class index in this 2-class model
+
+    worst_idx = synth_scores.index(max(synth_scores))
+    worst_frame = frames[worst_idx]
+
+    heatmap_filename = f"heatmap_{filename}.jpg"
+    heatmap_path = os.path.join(UPLOAD_DIR, heatmap_filename)
+    heatmap_info = generate_heatmap(synthetic_model, worst_frame, class_index, heatmap_path)
+    explanation = build_explanation(final_verdict, heatmap_info)
+
+    return {
+        "verdict": final_verdict,
+        "confidence": final_confidence,
+        "heatmap_path": heatmap_path,
+        "explanation": explanation,
+        "class_scores": {
+            "ai_generated": round(synth_avg * 100, 2),
+            "real": round((1 - synth_avg) * 100, 2),
+        },
+    }
+
+@app.post("/signup", response_model=schemas.UserOut)
+def signup(user: schemas.UserCreate, db: Session = Depends(get_db)):
+    existing = db.query(models.User).filter(models.User.email == user.email).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    new_user = models.User(email=user.email, hashed_password=auth.hash_password(user.password))
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+    return new_user
+
+@app.post("/login", response_model=schemas.Token)
+def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    user = db.query(models.User).filter(models.User.email == form_data.username).first()
+    if not user or not auth.verify_password(form_data.password, user.hashed_password):
+        raise HTTPException(status_code=401, detail="Incorrect email or password")
+    token = auth.create_access_token({"sub": user.email})
+    return {"access_token": token, "token_type": "bearer"}
+
+@app.post("/analyze/image", response_model=schemas.UploadOut)
+def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(get_db),
+                            current_user: models.User = Depends(auth.get_current_user)):
+    file_path = os.path.join(UPLOAD_DIR, file.filename)
+    with open(file_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+
+    try:
+        pil_image = Image.open(file_path)
+        pil_image.verify()
+        pil_image = Image.open(file_path).convert("RGB")  # reopen: verify() consumes the file object
+    except (UnidentifiedImageError, OSError):
+        os.remove(file_path)
+        raise HTTPException(
+            status_code=400,
+            detail="This doesn't look like a valid image file. Please upload a JPG or PNG image.",
+        )
+
+    if image_model is None:
+        raise HTTPException(status_code=503, detail="The image detection model is not available on this server.")
+
+    verdict, confidence, class_scores = predict_image(image_model, pil_image)
+
+    predicted_class_index = 0 if verdict == "FAKE" else 1
+    heatmap_filename = f"heatmap_{file.filename}.jpg"
+    heatmap_path = os.path.join(UPLOAD_DIR, heatmap_filename)
+    heatmap_info = generate_heatmap(image_model, pil_image, predicted_class_index, heatmap_path)
+    explanation = build_explanation(verdict, heatmap_info)
+
+    record = models.Upload(user_id=current_user.id, file_path=file_path, media_type="image",
+                            detection_type="ai_generated", verdict=verdict, confidence=confidence,
+                            class_scores=class_scores,
+                            heatmap_path=heatmap_path, explanation=explanation)
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return record
+
+VIDEO_DETECTION_TYPES = {"deepfake", "ai_generated"}
+
+@app.post("/analyze/video", response_model=schemas.UploadOut)
+def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = Form(...),
+                            db: Session = Depends(get_db),
+                            current_user: models.User = Depends(auth.get_current_user)):
+    if detection_type not in VIDEO_DETECTION_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid detection_type '{detection_type}'. Must be one of: {', '.join(VIDEO_DETECTION_TYPES)}.",
+        )
+
+    file_path = os.path.join(UPLOAD_DIR, file.filename)
+    with open(file_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+
+    if not is_valid_video_file(file_path):
+        os.remove(file_path)
+        raise HTTPException(
+            status_code=400,
+            detail="This doesn't look like a valid video file, or no frames could be read from it. "
+                   "Please upload an MP4, MOV, or AVI video.",
+        )
+
+    if detection_type == "deepfake" and (manipulation_model is None or manipulation_feature_extractor is None or temporal_gru is None):
+        raise HTTPException(status_code=503, detail="The deepfake/face-swap detection model is not available on this server.")
+    if detection_type == "ai_generated" and synthetic_model is None:
+        raise HTTPException(status_code=503, detail="The AI-generated-video detection model is not available on this server.")
+
+    frames = extract_frames_from_video(file_path)
+    if not frames:
+        os.remove(file_path)
+        raise HTTPException(status_code=400, detail="Could not extract frames from video")
+
+    if detection_type == "deepfake":
+        results = analyze_deepfake(frames, file.filename)
+    else:
+        results = analyze_ai_generated_video(frames, file.filename)
+
+    record = models.Upload(
+        user_id=current_user.id, file_path=file_path, media_type="video",
+        detection_type=detection_type,
+        verdict=results["verdict"], confidence=results["confidence"],
+        class_scores=results["class_scores"],
+        heatmap_path=results["heatmap_path"], explanation=results["explanation"],
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return record
+
+@app.get("/my-uploads", response_model=list[schemas.UploadOut])
+def get_my_uploads(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
+    return db.query(models.Upload).filter(models.Upload.user_id == current_user.id).order_by(models.Upload.uploaded_at.desc()).all()
+
+@app.post("/feedback/{upload_id}")
+def submit_feedback(upload_id: int, feedback: str, db: Session = Depends(get_db),
+                     current_user: models.User = Depends(auth.get_current_user)):
+    record = db.query(models.Upload).filter(models.Upload.id == upload_id, models.Upload.user_id == current_user.id).first()
+    if not record:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    record.user_feedback = feedback
+    db.commit()
+    return {"status": "ok"}
