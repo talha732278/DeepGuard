@@ -32,7 +32,7 @@ function Landing({ isLoggedIn }) {
       >
         <div className="wrap">
           <div className="landing-nav-brand">
-            <span className="brand-mark"><ShieldCheck size={22} strokeWidth={2} /></span>AuthentiScan
+            <span className="brand-mark"><ShieldCheck size={22} strokeWidth={2} /></span>DeepGuard
           </div>
           <div className="landing-nav-links">
             {isLoggedIn ? (
@@ -208,7 +208,7 @@ function Landing({ isLoggedIn }) {
       </motion.div>
 
       <footer className="landing-footer">
-        AuthentiScan — a media authenticity detector · real model, every scan
+        DeepGuard — a media authenticity detector · real model, every scan
       </footer>
     </div>
   );

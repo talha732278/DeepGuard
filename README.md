@@ -1,4 +1,4 @@
-# AuthentiScan
+# DeepGuard
 
 **An AI-generated content and deepfake detector** — upload an image or video, tell it what to check for, and get a verdict from a real trained model, with a Grad-CAM heatmap showing exactly what it looked at.
 

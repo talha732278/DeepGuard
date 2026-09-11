@@ -126,7 +126,7 @@ function Dashboard({ onLogout }) {
         transition={{ duration: 0.5 }}
       >
         <div>
-          <h1>AuthentiScan</h1>
+          <h1>DeepGuard</h1>
           <div className="tagline">Detect AI-generated images and videos</div>
         </div>
         <button className="logout-btn" onClick={handleLogout}>
