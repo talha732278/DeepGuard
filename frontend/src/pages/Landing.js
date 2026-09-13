@@ -23,7 +23,7 @@ const stagger = {
 
 function Landing({ isLoggedIn }) {
   return (
-    <div>
+    <div className="landing-page">
       <motion.nav
         className="landing-nav"
         initial={{ opacity: 0, y: -16 }}

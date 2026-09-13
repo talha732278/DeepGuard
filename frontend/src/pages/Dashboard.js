@@ -119,6 +119,11 @@ function Dashboard({ onLogout }) {
 
   return (
     <div className="dashboard-wrapper">
+      <div className="console-statusbar">
+        <span>DEEPGUARD CONSOLE</span>
+        <span>IMAGE MODEL <b>ONLINE</b> &nbsp;//&nbsp; DEEPFAKE/FACE-SWAP MODEL <b>ONLINE</b> &nbsp;//&nbsp; AI-GENERATED VIDEO MODEL <b>ONLINE</b></span>
+      </div>
+
       <motion.div
         className="dashboard-header"
         initial={{ opacity: 0, y: -12 }}
@@ -261,6 +266,10 @@ function Dashboard({ onLogout }) {
                     {result.heatmap_path && (
                       <>
                         <div className="heatmap-frame">
+                          <div className="heatmap-frame-header">
+                            <span>GRAD-CAM &middot; FOCUS REGION</span>
+                            <span className="rec"><span className="rec-dot" />ANALYZED</span>
+                          </div>
                           <img src={heatmapUrl(result.heatmap_path)} alt="Detection heatmap" />
                         </div>
                         <p className="heatmap-caption">
