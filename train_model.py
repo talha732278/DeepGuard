@@ -1,13 +1,28 @@
+import json
+import os
+import random
+
+import numpy as np
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader, random_split
+from sklearn.model_selection import train_test_split
+from torch.utils.data import DataLoader, Subset
 from torchvision import datasets, transforms, models
-import os
 
 # --- Config ---
 DATA_DIR = "sample_data"
 CHECKPOINT_DIR = "checkpoints"
+SPLIT_FILE = os.path.join(CHECKPOINT_DIR, "image_model_split.json")
 os.makedirs(CHECKPOINT_DIR, exist_ok=True)
+
+# Fixed seed everywhere the split depends on randomness, so the val set is
+# reproducible and can be proven disjoint from train (see SPLIT_FILE below) —
+# the previous version used an unseeded random_split with no saved indices,
+# so eval couldn't tell whether "val" images had actually been trained on.
+SEED = 42
+random.seed(SEED)
+np.random.seed(SEED)
+torch.manual_seed(SEED)
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print("Using device:", device)
@@ -18,8 +33,9 @@ LEARNING_RATE = 0.0001
 NUM_WORKERS = 4 if device.type == "cuda" else 0
 PATIENCE = 5
 
-# --- Data loading with augmentation ---
-transform = transforms.Compose([
+# --- Data loading with augmentation (train only — val must reflect real,
+# unaugmented inputs so its accuracy number means something) ---
+train_transform = transforms.Compose([
     transforms.Resize((224, 224)),
     transforms.RandomHorizontalFlip(),
     transforms.RandomRotation(10),
@@ -27,13 +43,37 @@ transform = transforms.Compose([
     transforms.ToTensor(),
     transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
 ])
+val_transform = transforms.Compose([
+    transforms.Resize((224, 224)),
+    transforms.ToTensor(),
+    transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+])
 
-full_dataset = datasets.ImageFolder(DATA_DIR, transform=transform)
-print("Classes found:", full_dataset.classes)
+dataset_train_view = datasets.ImageFolder(DATA_DIR, transform=train_transform)
+dataset_val_view = datasets.ImageFolder(DATA_DIR, transform=val_transform)
+print("Classes found:", dataset_train_view.classes)
 
-train_size = int(0.8 * len(full_dataset))
-val_size = len(full_dataset) - train_size
-train_dataset, val_dataset = random_split(full_dataset, [train_size, val_size])
+targets = dataset_train_view.targets
+all_idx = np.arange(len(targets))
+train_idx, val_idx = train_test_split(
+    all_idx, test_size=0.2, random_state=SEED, stratify=targets
+)
+
+with open(SPLIT_FILE, "w") as f:
+    json.dump(
+        {
+            "seed": SEED,
+            "classes": dataset_train_view.classes,
+            "train_samples": [dataset_train_view.samples[i] for i in train_idx.tolist()],
+            "val_samples": [dataset_train_view.samples[i] for i in val_idx.tolist()],
+        },
+        f,
+        indent=2,
+    )
+print(f"Saved train/val split ({len(train_idx)}/{len(val_idx)} images) to {SPLIT_FILE}")
+
+train_dataset = Subset(dataset_train_view, train_idx.tolist())
+val_dataset = Subset(dataset_val_view, val_idx.tolist())
 
 train_loader = DataLoader(train_dataset, batch_size=BATCH_SIZE, shuffle=True,
                            num_workers=NUM_WORKERS, pin_memory=(device.type == "cuda"))

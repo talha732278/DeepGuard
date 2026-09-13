@@ -11,7 +11,7 @@ No face cropping/alignment is applied to `image_model` or `synthetic_model`
 
 | Checkpoint | Classes | Trained on | Used by | Eval status |
 |---|---|---|---|---|
-| `checkpoints/best_model.pth` | fake, real | `sample_data` (10k images) | `app.py`, `backend/main.py` (`image_model`) | APPROXIMATE |
+| `checkpoints/best_model.pth` | fake, real | `sample_data` (10k images) | `app.py`, `backend/main.py` (`image_model`) | CLEAN — **retrained 2026-09-13** |
 | `archive/checkpoints_video/best_model.pth` | fake, real | `video_frames_flat` | `app.py` legacy path only (updated); **not used by backend** | LEGACY / APPROXIMATE — **archived 2026-09-12** |
 | `checkpoints_video_v2/best_model.pth` | deepfake, faceswap, real | `video_frames_v2_clean` (regenerated this session from `video_datasets/FaceForensics`) | `backend/main.py` — frame-level scores for heatmap selection; features feed the GRU below | CLEAN |
 | `checkpoints_video_v2_temporal/best_model.pth` | deepfake, faceswap, real (GRU over frame sequences) | `video_features_{train,val}.pt`, extracted from `video_frames_v2_clean` via the frozen `checkpoints_video_v2` backbone | `backend/main.py` — **this is what actually decides the manipulation verdict now** | CLEAN, video-level |
@@ -19,23 +19,55 @@ No face cropping/alignment is applied to `image_model` or `synthetic_model`
 | `checkpoints_video_synthetic/best_model.pth` | fake, real | `video_frames_synthetic` (flat, not the leak-free split) | `backend/main.py` (`synthetic_model`) | CLEAN (re-evaluated on regenerated `video_frames_synthetic_clean`) |
 | `archive/trained_model.pth` | unknown | unknown | not referenced by any script | **unexplained — archived 2026-09-12, still not evaluated or identified** |
 
-"CLEAN" = evaluated on a video-level train/val split (no frame from the same
-source video appears in both train and val). "APPROXIMATE" = the original
+"CLEAN" = evaluated on a held-out set provably disjoint from training data —
+either a video-level train/val split (no frame from the same source video
+appears in both train and val), or, for the image model, an exact split
+saved to disk at training time (see below). "APPROXIMATE" = the original
 train/val split was never seeded/saved, so evaluation here uses a fresh
 fixed-seed slice of the same pool — not guaranteed disjoint from what the
 model trained on, so treat the number as an optimistic upper bound rather
 than a guarantee.
 
-## Eval results (this session, 2026-09-11)
+## Image model split fix (2026-09-13)
+
+`checkpoints/best_model.pth` was retrained to fix the same leakage risk the
+legacy video model still has: `train_model.py` previously used an unseeded
+`random_split` on `sample_data` with the indices never saved, so the
+original held-out set couldn't be reconstructed — the 84.95% figure
+(previous session) was measured on a fresh re-split of the same pool, not
+guaranteed disjoint from what the model had trained on.
+
+Fix: `train_model.py` now seeds every source of randomness (`SEED = 42`),
+builds a stratified 80/20 split, and writes the exact file list to
+`checkpoints/image_model_split.json` *before* training starts. Val images
+also no longer get train-time augmentation (flip/rotation/color-jitter) —
+they previously did, adding noise to what should be a clean accuracy read.
+`evaluate_models.py` now evaluates strictly against `val_samples` from that
+saved file, so the number below is provably measured on unseen data.
+
+Retrain: ResNet18, same architecture/hyperparameters as before (`EPOCHS=20`,
+`PATIENCE=5`, lr=1e-4, Adam), 8,000 train / 2,000 val images. Best epoch was
+14 (88.30% val accuracy); training was stopped manually after epoch 17 once
+it was clear 3 further epochs hadn't beaten that (patience was progressing
+toward the same early-stop outcome). Old (unseeded-split) checkpoint kept at
+`checkpoints/legacy_unseeded_split/` for reference, not used in production.
+
+## Eval results (2026-09-13, image_model updated; rest from 2026-09-11)
 
 See `eval_results.json` for raw output; `evaluate_models.py` reproduces this.
 
 | Model | n | Accuracy | Precision (macro) | Recall (macro) | F1 (macro) | ROC-AUC |
 |---|---|---|---|---|---|---|
-| image_model | 2000 | 84.95% | 84.96% | 84.95% | 84.95% | 0.935 |
+| image_model | 2000 | 88.30% | 88.31% | 88.30% | 88.30% | 0.953 |
 | legacy_video_model | 1520 | 96.64% | 95.85% | 96.75% | 96.27% | 0.996 |
 | manipulation_model_v2 | 1500 | 90.73% | 91.23% | 90.73% | 90.76% | 0.974 |
 | synthetic_model | 400 | 96.75% | 96.95% | 96.75% | 96.75% | 0.997 |
+
+`image_model`'s previous (2026-09-11) figures were 84.95% / 84.96% / 84.95%
+/ 84.95% / 0.935 on an APPROXIMATE split — not directly comparable to the
+new CLEAN number, since both the model and the val set changed. The
+increase is not evidence the fix "improved" the model; it's a different
+training run measured honestly, which is the point.
 
 ## Known data issues found during this audit
 

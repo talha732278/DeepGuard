@@ -6,7 +6,7 @@ from PIL import Image
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 model = models.resnet18(weights=None)
-model.fc = nn.Linear(model.fc.in_features, 2)
+model.fc = nn.Sequential(nn.Dropout(0.5), nn.Linear(model.fc.in_features, 2))
 model.load_state_dict(torch.load("checkpoints/best_model.pth", map_location=device))
 model = model.to(device)
 model.eval()

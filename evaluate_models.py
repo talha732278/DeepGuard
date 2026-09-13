@@ -18,6 +18,7 @@ import os
 import numpy as np
 import torch
 import torch.nn as nn
+from PIL import Image
 from sklearn.metrics import (
     accuracy_score,
     confusion_matrix,
@@ -25,7 +26,7 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 from sklearn.model_selection import train_test_split
-from torch.utils.data import DataLoader, Subset
+from torch.utils.data import DataLoader, Dataset, Subset
 from torchvision import datasets, models, transforms
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -67,6 +68,39 @@ def loader_from_folder(folder):
     dataset = datasets.ImageFolder(folder, transform=transform)
     loader = DataLoader(dataset, batch_size=BATCH_SIZE, shuffle=False, num_workers=0)
     return loader, dataset.classes
+
+
+class ManifestDataset(Dataset):
+    """Dataset over an exact, pre-saved list of (path, class_idx) samples —
+    used to evaluate on precisely the held-out split a training run recorded,
+    rather than re-deriving a split (which can't prove disjointness from
+    what the model actually trained on)."""
+
+    def __init__(self, samples, transform):
+        self.samples = samples
+        self.transform = transform
+
+    def __len__(self):
+        return len(self.samples)
+
+    def __getitem__(self, i):
+        path, label = self.samples[i]
+        image = Image.open(path).convert("RGB")
+        if self.transform:
+            image = self.transform(image)
+        return image, label
+
+
+def loader_from_split_file(split_path, which="val_samples"):
+    """ImageFolder-equivalent loader built from a split file saved at
+    training time (see train_model.py), guaranteeing eval runs on the exact
+    images that were held out — not a fresh re-split of the same pool."""
+    with open(split_path) as f:
+        split = json.load(f)
+    loader = DataLoader(
+        ManifestDataset(split[which], transform), batch_size=BATCH_SIZE, shuffle=False, num_workers=0
+    )
+    return loader, split["classes"]
 
 
 def loader_from_flat_pool(folder, val_fraction=0.2):
@@ -133,9 +167,19 @@ def main():
     results = {}
 
     # 1. Image model — checkpoints/best_model.pth (2-class: fake/real)
-    # Original training split (sample_data, 80/20) was not seeded/saved,
-    # so this is a fresh fixed-seed stratified slice of the same pool.
-    if os.path.exists("checkpoints/best_model.pth") and os.path.isdir("sample_data"):
+    # As of the 2026-09-13 retrain, train_model.py saves its exact seeded
+    # train/val split to checkpoints/image_model_split.json, so eval here
+    # runs on the precise held-out images — provably never seen in training.
+    image_split_file = "checkpoints/image_model_split.json"
+    if os.path.exists("checkpoints/best_model.pth") and os.path.exists(image_split_file):
+        print(f"Evaluating: image model (checkpoints/best_model.pth) on saved val split ({image_split_file}) ...")
+        model = load_model("checkpoints/best_model.pth", 2)
+        loader, classes = loader_from_split_file(image_split_file, which="val_samples")
+        res = run_eval(model, loader, classes)
+        res["status"] = "CLEAN (evaluated on the exact seeded val split saved at training time)"
+        results["image_model"] = res
+        print(json.dumps(res, indent=2))
+    elif os.path.exists("checkpoints/best_model.pth") and os.path.isdir("sample_data"):
         print("Evaluating: image model (checkpoints/best_model.pth) on sample_data ...")
         model = load_model("checkpoints/best_model.pth", 2)
         loader, classes = loader_from_flat_pool("sample_data")

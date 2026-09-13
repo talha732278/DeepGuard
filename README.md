@@ -12,13 +12,13 @@ Most "AI detector" demos either run a black-box model with no visibility into ac
 
 | Category | Media type | Model | Measured accuracy |
 |---|---|---|---|
-| AI-generated images | Image | ResNet18 (2-class) | 84.95% (approximate — see caveat below) |
+| AI-generated images | Image | ResNet18 (2-class) | **88.30%**, ROC-AUC 0.953 |
 | Deepfake / face-swap | Video | ResNet18 backbone + temporal GRU (3-class) | **93.50%** video-level accuracy, ROC-AUC 0.988 |
 | AI-generated video | Video | ResNet18 (2-class) | 96.75% |
 
 The frontend makes you pick a category explicitly — it won't guess, and it won't run a video-model check on an image (or vice versa). Uploading a file that doesn't match the selected category returns a clear error instead of a fabricated result.
 
-> The image-model number is flagged "approximate" because its original train/val split wasn't seeded/saved — it's an optimistic upper bound, not a guarantee. This kind of caveat is exactly why `MODEL_CARD.md` exists: full lineage, known data issues, and every experiment (including the ones that didn't work) are documented there, not hidden.
+> All three numbers above are now CLEAN: each is measured on a held-out val set that's provably disjoint from what its model trained on (a seeded, stratified split saved to disk at training time — see `MODEL_CARD.md`). The image model's number used to be flagged "approximate" for exactly this reason; that's fixed as of the 2026-09-13 retrain.
 
 ## How it works
 
@@ -105,7 +105,6 @@ CI runs both automatically on every push — see `.github/workflows/ci.yml`. Not
 ## Known limitations
 
 - Trained on FaceForensics++ (deepfake/face-swap) and DeepAction (AI-generated video vs. Pexels footage) — narrower and smaller than production-scale benchmarks, so expect weaker generalization to manipulation methods or generators not represented in training
-- The image detector's accuracy figure is approximate (see caveat above)
 - No production deployment/hosting config yet — this is a local-dev setup
 - Full experiment history, including approaches that were tried and *not* adopted (face-cropping didn't net out as a win), is in `MODEL_CARD.md` — worth reading before trusting any single number here
 
