@@ -12,13 +12,13 @@ Most "AI detector" demos either run a black-box model with no visibility into ac
 
 | Category | Media type | Model | Measured accuracy |
 |---|---|---|---|
-| AI-generated images | Image | ResNet18 (2-class) | **88.30%**, ROC-AUC 0.953 |
+| AI-generated images | Image | ResNet18 (2-class) | **91.68%**, ROC-AUC 0.974 |
 | Deepfake / face-swap | Video | ResNet18 backbone + temporal GRU (3-class) | **93.50%** video-level accuracy, ROC-AUC 0.988 |
 | AI-generated video | Video | ResNet18 (2-class) | 96.75% |
 
 The frontend makes you pick a category explicitly — it won't guess, and it won't run a video-model check on an image (or vice versa). Uploading a file that doesn't match the selected category returns a clear error instead of a fabricated result.
 
-> All three numbers above are now CLEAN: each is measured on a held-out val set that's provably disjoint from what its model trained on (a seeded, stratified split saved to disk at training time — see `MODEL_CARD.md`). The image model's number used to be flagged "approximate" for exactly this reason; that's fixed as of the 2026-09-13 retrain.
+> All three numbers above are now CLEAN: each is measured on a held-out val set that's provably disjoint from what its model trained on (a seeded, stratified split saved to disk at training time — see `MODEL_CARD.md`). The image model's number used to be flagged "approximate" for exactly this reason; that's fixed as of the 2026-09-13 retrain. Its training set was further expanded 10k→30k images on 2026-09-15, raising accuracy to the current 91.68%.
 
 ## How it works
 

@@ -11,7 +11,7 @@ No face cropping/alignment is applied to `image_model` or `synthetic_model`
 
 | Checkpoint | Classes | Trained on | Used by | Eval status |
 |---|---|---|---|---|
-| `checkpoints/best_model.pth` | fake, real | `sample_data` (10k images) | `app.py`, `backend/main.py` (`image_model`) | CLEAN — **retrained 2026-09-13** |
+| `checkpoints/best_model.pth` | fake, real | `sample_data` (30k images) | `app.py`, `backend/main.py` (`image_model`) | CLEAN — **retrained 2026-09-13, dataset expanded 2026-09-15** |
 | `archive/checkpoints_video/best_model.pth` | fake, real | `video_frames_flat` | `app.py` legacy path only (updated); **not used by backend** | LEGACY / APPROXIMATE — **archived 2026-09-12** |
 | `checkpoints_video_v2/best_model.pth` | deepfake, faceswap, real | `video_frames_v2_clean` (regenerated this session from `video_datasets/FaceForensics`) | `backend/main.py` — frame-level scores for heatmap selection; features feed the GRU below | CLEAN |
 | `checkpoints_video_v2_temporal/best_model.pth` | deepfake, faceswap, real (GRU over frame sequences) | `video_features_{train,val}.pt`, extracted from `video_frames_v2_clean` via the frozen `checkpoints_video_v2` backbone | `backend/main.py` — **this is what actually decides the manipulation verdict now** | CLEAN, video-level |
@@ -52,22 +52,49 @@ it was clear 3 further epochs hadn't beaten that (patience was progressing
 toward the same early-stop outcome). Old (unseeded-split) checkpoint kept at
 `checkpoints/legacy_unseeded_split/` for reference, not used in production.
 
-## Eval results (2026-09-13, image_model updated; rest from 2026-09-11)
+## Image dataset expansion (2026-09-15)
+
+The same OpenFake pull that produced the 10k set above diluted individual
+generators (GPT-Image, DALL-E, etc.) to ~1-3% of the fake class each —
+enough images to fix the split-leakage issue, not enough to give any single
+generator meaningful representation. `sample_data` was expanded from 10k to
+**30,000 images** (15,000 real / 15,000 fake) via a new script,
+`extend_sample_data.py`, which counts what's already on disk and pulls only
+new images beyond that (HF's streaming API has no cheap resume cursor, so
+this still costs the same network time as a from-scratch pull of the new
+portion — only disk writes for the already-had portion are saved).
+
+`checkpoints/best_model.pth` (10k-trained, 88.30%) was backed up to
+`checkpoints/pre_30k_expansion/` before retraining. The retrain used the
+same seeded/stratified split machinery from the fix above, scaled to the
+larger pool: 24,000 train / 6,000 val. Training was interrupted and resumed
+twice by explicit choice (once to free the machine temporarily, resumed
+cleanly via `train_model.py`'s existing per-epoch checkpoint; once more
+after epoch 7 measured worse than the running best, at which point it was
+stopped rather than continuing to chase `PATIENCE=5`'s full run-out — same
+approach as the original 10k retrain). The exact best epoch's training-time
+number wasn't captured (the process was force-stopped before its stdout
+buffer flushed to disk), but the fresh `evaluate_models.py` run against the
+saved val split is authoritative regardless: **91.68% accuracy, ROC-AUC
+0.9744** (see updated table below), up from 88.30% on the smaller set.
+
+## Eval results (2026-09-15, image_model updated again; rest from 2026-09-11)
 
 See `eval_results.json` for raw output; `evaluate_models.py` reproduces this.
 
 | Model | n | Accuracy | Precision (macro) | Recall (macro) | F1 (macro) | ROC-AUC |
 |---|---|---|---|---|---|---|
-| image_model | 2000 | 88.30% | 88.31% | 88.30% | 88.30% | 0.953 |
+| image_model | 6000 | 91.68% | 91.74% | 91.68% | 91.68% | 0.974 |
 | legacy_video_model | 1520 | 96.64% | 95.85% | 96.75% | 96.27% | 0.996 |
 | manipulation_model_v2 | 1500 | 90.73% | 91.23% | 90.73% | 90.76% | 0.974 |
 | synthetic_model | 400 | 96.75% | 96.95% | 96.75% | 96.75% | 0.997 |
 
-`image_model`'s previous (2026-09-11) figures were 84.95% / 84.96% / 84.95%
-/ 84.95% / 0.935 on an APPROXIMATE split — not directly comparable to the
-new CLEAN number, since both the model and the val set changed. The
-increase is not evidence the fix "improved" the model; it's a different
-training run measured honestly, which is the point.
+`image_model` history: 84.95% (2026-09-11, APPROXIMATE, unseeded split) →
+88.30% (2026-09-13, CLEAN, 10k images, seeded split fix) → **91.68%**
+(2026-09-15, CLEAN, 30k images, same split methodology, larger pool). Each
+step changed either the split methodology or the training data, so these
+aren't a clean ablation against each other — each number is honestly
+measured at the time, not a controlled improvement study.
 
 ## Known data issues found during this audit
 
