@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 import models
 from database import SessionLocal
 from main import app, apply_uncertainty, UNCERTAIN_THRESHOLD, compute_review_status, verdict_options_for
+from report import _timeline_label, _format_timestamp, _build_timeline_segments, _format_timeline_summary
 
 client = TestClient(app)
 
@@ -394,6 +395,48 @@ def test_download_report_for_video_includes_timeline_without_error():
     assert resp.status_code == 200
     assert resp.content.startswith(b"%PDF")
     assert len(resp.content) > 1000
+
+
+# ---------- frame-timeline labeling/formatting (report.py) ----------
+
+def test_timeline_label_matches_frontend_thresholds():
+    assert _timeline_label(5.0) == "likely real"
+    assert _timeline_label(29.9) == "likely real"
+    assert _timeline_label(30.0) == "suspicious"
+    assert _timeline_label(59.9) == "suspicious"
+    assert _timeline_label(60.0) == "likely AI"
+    assert _timeline_label(95.0) == "likely AI"
+
+
+def test_format_timestamp_produces_mm_ss():
+    assert _format_timestamp(0) == "00:00"
+    assert _format_timestamp(4.2) == "00:04"
+    assert _format_timestamp(65) == "01:05"
+    assert _format_timestamp(1.5) == "00:02"  # rounds, doesn't truncate
+
+
+def test_build_timeline_segments_merges_consecutive_same_label_frames():
+    timeline = [
+        {"time": 0.0, "fake_pct": 5.0},
+        {"time": 1.0, "fake_pct": 10.0},
+        {"time": 2.0, "fake_pct": 15.0},
+        {"time": 3.0, "fake_pct": 70.0},
+        {"time": 4.0, "fake_pct": 80.0},
+    ]
+    segments = _build_timeline_segments(timeline)
+    assert len(segments) == 2
+    assert segments[0] == {"start": 0.0, "end": 2.0, "label": "likely real"}
+    assert segments[1] == {"start": 3.0, "end": 4.0, "label": "likely AI"}
+
+
+def test_format_timeline_summary_reads_as_labeled_ranges():
+    timeline = [
+        {"time": 0.0, "fake_pct": 5.0},
+        {"time": 1.0, "fake_pct": 10.0},
+        {"time": 2.0, "fake_pct": 70.0},
+    ]
+    summary = _format_timeline_summary(timeline)
+    assert summary == "00:00–00:01 likely real → 00:02 likely AI"
 
 
 def test_download_report_requires_auth():

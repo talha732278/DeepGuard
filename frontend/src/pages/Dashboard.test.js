@@ -217,8 +217,53 @@ test('a video scan with a frame timeline renders one segment per sampled frame',
   expect(document.querySelector('.timeline-seg.real')).toBeInTheDocument();
   expect(document.querySelector('.timeline-seg.bad')).toBeInTheDocument();
   expect(document.querySelector('.timeline-seg.mid')).toBeInTheDocument();
-  expect(screen.getByText('0s')).toBeInTheDocument();
-  expect(screen.getByText('3s')).toBeInTheDocument();
+  // MM:SS formatted axis, not bare seconds.
+  expect(screen.getByText('00:00')).toBeInTheDocument();
+  expect(screen.getByText('00:03')).toBeInTheDocument();
+  // Labeled range summary: "00:00 likely real -> 00:02 likely AI -> 00:03 suspicious"
+  const summary = document.querySelector('.timeline-summary');
+  expect(summary.textContent).toContain('00:00');
+  expect(summary.textContent).toContain('likely real');
+  expect(summary.textContent).toContain('likely AI');
+  expect(summary.textContent).toContain('suspicious');
+  expect(summary.textContent).toMatch(/likely real.*→.*likely AI.*→.*suspicious/);
+});
+
+test('consecutive frames sharing a label merge into one labeled time range', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 5,
+      media_type: 'video',
+      detection_type: 'deepfake',
+      verdict: 'DEEPFAKE',
+      confidence: 91.2,
+      class_scores: { deepfake: 91.2, faceswap: 5.0, real: 3.8 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+      timeline: [
+        { time: 0.0, fake_pct: 5.0 },
+        { time: 1.0, fake_pct: 10.0 },
+        { time: 2.0, fake_pct: 15.0 },
+        { time: 3.0, fake_pct: 70.0 },
+        { time: 4.0, fake_pct: 80.0 },
+      ],
+    },
+  });
+
+  renderDashboard();
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  fireEvent.click(screen.getByText(/^Video$/));
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('DEEPFAKE', { selector: '.verdict-badge' });
+  const summary = document.querySelector('.timeline-summary').textContent;
+  expect(summary).toContain('00:00–00:02 likely real');
+  expect(summary).toContain('00:03–00:04 likely AI');
+  // Merged into exactly two labeled ranges, not five individual points.
+  expect(document.querySelectorAll('.timeline-summary-seg')).toHaveLength(2);
 });
 
 test('an image scan with EXIF data renders the real file metadata', async () => {

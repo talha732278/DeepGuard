@@ -164,6 +164,43 @@ function Dashboard({ onLogout }) {
     return 'real';
   };
 
+  const timelineLabel = (pct) => {
+    if (pct >= 60) return 'likely AI';
+    if (pct >= 30) return 'suspicious';
+    return 'likely real';
+  };
+
+  const formatTimestamp = (seconds) => {
+    const total = Math.round(seconds);
+    const mins = Math.floor(total / 60);
+    const secs = total % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  // Merges consecutive sampled frames that share the same likely-real /
+  // suspicious / likely-AI bucket into labeled time ranges, e.g.
+  // "00:00–00:04 likely real -> 00:05–00:11 suspicious" — a per-frame point
+  // reading isn't as readable as a real forensic timeline should be.
+  const buildTimelineSegments = (timeline) => {
+    if (!timeline || timeline.length === 0) return [];
+    const segments = [];
+    let current = {
+      start: timeline[0].time, end: timeline[0].time,
+      label: timelineLabel(timeline[0].fake_pct), bucket: timelineBucket(timeline[0].fake_pct),
+    };
+    for (let i = 1; i < timeline.length; i++) {
+      const label = timelineLabel(timeline[i].fake_pct);
+      if (label === current.label) {
+        current.end = timeline[i].time;
+      } else {
+        segments.push(current);
+        current = { start: timeline[i].time, end: timeline[i].time, label, bucket: timelineBucket(timeline[i].fake_pct) };
+      }
+    }
+    segments.push(current);
+    return segments;
+  };
+
   const METADATA_LABELS = {
     camera_make: 'Camera Make',
     camera_model: 'Camera Model',
@@ -372,13 +409,22 @@ function Dashboard({ onLogout }) {
                             <div
                               key={i}
                               className={`timeline-seg ${timelineBucket(entry.fake_pct)}`}
-                              title={`${entry.time}s — ${entry.fake_pct}% fake signal`}
+                              title={`${formatTimestamp(entry.time)} — ${timelineLabel(entry.fake_pct)} (${entry.fake_pct}% fake signal)`}
                             />
                           ))}
                         </div>
                         <div className="timeline-axis">
-                          <span>{result.timeline[0].time}s</span>
-                          <span>{result.timeline[result.timeline.length - 1].time}s</span>
+                          <span>{formatTimestamp(result.timeline[0].time)}</span>
+                          <span>{formatTimestamp(result.timeline[result.timeline.length - 1].time)}</span>
+                        </div>
+                        <div className="timeline-summary">
+                          {buildTimelineSegments(result.timeline).map((seg, i, arr) => (
+                            <span key={i} className={`timeline-summary-seg ${seg.bucket}`}>
+                              {formatTimestamp(seg.start)}
+                              {seg.end !== seg.start ? `–${formatTimestamp(seg.end)}` : ''} {seg.label}
+                              {i < arr.length - 1 ? ' → ' : ''}
+                            </span>
+                          ))}
                         </div>
                       </div>
                     )}

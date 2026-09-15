@@ -60,6 +60,50 @@ def _detection_label(media_type, detection_type):
     return "Deepfake / Face-Swap Check"
 
 
+def _timeline_label(pct):
+    if pct >= 60:
+        return "likely AI"
+    if pct >= 30:
+        return "suspicious"
+    return "likely real"
+
+
+def _format_timestamp(seconds):
+    total = round(seconds)
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def _build_timeline_segments(timeline):
+    """Merges consecutive sampled frames sharing the same likely-real /
+    suspicious / likely-AI bucket into labeled time ranges — mirrors the
+    frontend's buildTimelineSegments() so the PDF and the dashboard read
+    the same way, e.g. "00:00-00:04 likely real -> 00:05-00:11 suspicious"
+    instead of a bare list of per-frame percentages."""
+    if not timeline:
+        return []
+    segments = []
+    current = {"start": timeline[0]["time"], "end": timeline[0]["time"], "label": _timeline_label(timeline[0]["fake_pct"])}
+    for entry in timeline[1:]:
+        label = _timeline_label(entry["fake_pct"])
+        if label == current["label"]:
+            current["end"] = entry["time"]
+        else:
+            segments.append(current)
+            current = {"start": entry["time"], "end": entry["time"], "label": label}
+    segments.append(current)
+    return segments
+
+
+def _format_timeline_summary(timeline):
+    parts = []
+    for seg in _build_timeline_segments(timeline):
+        span = _format_timestamp(seg["start"])
+        if seg["end"] != seg["start"]:
+            span += f"–{_format_timestamp(seg['end'])}"
+        parts.append(f"{span} {seg['label']}")
+    return " → ".join(parts)
+
+
 def generate_report_pdf(upload) -> bytes:
     buf = io.BytesIO()
     c = pdfcanvas.Canvas(buf, pagesize=A4)
@@ -144,14 +188,13 @@ def generate_report_pdf(upload) -> bytes:
         c.setFillColor(INK)
         c.drawString(margin, y, "FRAME TIMELINE")
         y -= 7 * mm
-        c.setFont("Courier", 8)
+        c.setFont("Courier", 8.5)
         c.setFillColor(INK)
-        entries = [f"{e['time']:>5.1f}s:{e['fake_pct']:>5.1f}%" for e in upload.timeline]
-        row = "   ".join(entries)
-        for line in textwrap.wrap(row, width=80):
+        summary = _format_timeline_summary(upload.timeline)
+        for line in textwrap.wrap(summary, width=78):
             c.drawString(margin, y, line)
-            y -= 4.2 * mm
-        y -= 6 * mm
+            y -= 4.5 * mm
+        y -= 5.5 * mm
 
     # --- File metadata (EXIF) — images only, since that's all we extract ---
     if upload.media_type == "image":
