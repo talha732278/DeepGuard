@@ -28,11 +28,11 @@ The frontend makes you pick a category explicitly — it won't guess, and it won
    - Video verdicts for deepfake/face-swap come from a **temporal GRU** sitting on top of per-frame CNN features — it sees the whole sampled frame sequence at once, not just an average of independent per-frame guesses (this measurably beat naive averaging: 92.00% → 93.50%, see `MODEL_CARD.md`)
    - A **Grad-CAM heatmap** is generated on the most relevant frame, highlighting the region that most influenced the decision
    - Below 60% confidence, the verdict is reported as **UNCERTAIN** rather than forced to REAL/FAKE — a 52%-confidence call isn't meaningfully different from a coin flip, and saying so is more honest than picking a side
-4. **Result** — verdict, confidence, a per-class probability breakdown, the heatmap, and a plain-language explanation, all saved to your account history
+4. **Result** — verdict, confidence, a per-class probability breakdown, the heatmap, and a plain-language explanation, all saved to your account history and downloadable as a **PDF report** at any time
 
 ## Tech stack
 
-- **Backend:** FastAPI, SQLAlchemy (SQLite), JWT auth (`python-jose` + `passlib`/`bcrypt`), PyTorch/torchvision, OpenCV, Grad-CAM (`pytorch-grad-cam`)
+- **Backend:** FastAPI, SQLAlchemy (SQLite), JWT auth (`python-jose` + `passlib`/`bcrypt`), PyTorch/torchvision, OpenCV, Grad-CAM (`pytorch-grad-cam`), PDF reports (`reportlab`)
 - **Frontend:** React 19, React Router v7, Framer Motion, Lucide icons, Axios
 - **Testing:** pytest (backend, real-model integration tests) + Jest/React Testing Library (frontend)
 - **CI:** GitHub Actions — see the badge above
@@ -102,6 +102,8 @@ CI runs both automatically on every push — see `.github/workflows/ci.yml`. Not
 | `/analyze/image` | POST | ✅ | AI-generated-image detection |
 | `/analyze/video` | POST | ✅ | `detection_type` = `deepfake` or `ai_generated` |
 | `/my-uploads` | GET | ✅ | Per-user analysis history |
+| `/my-uploads/{id}/report` | GET | ✅ | Downloadable PDF report for one analysis |
+| `/model-transparency` | GET | — | Real eval numbers powering the `/transparency` page |
 
 ## Known limitations
 

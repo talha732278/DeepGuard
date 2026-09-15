@@ -1,11 +1,12 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import Dashboard from './Dashboard';
-import { analyzeImage, analyzeVideo, getMyUploads } from '../api';
+import { analyzeImage, analyzeVideo, getMyUploads, downloadReport } from '../api';
 
 jest.mock('../api', () => ({
   analyzeImage: jest.fn(),
   analyzeVideo: jest.fn(),
   getMyUploads: jest.fn(),
+  downloadReport: jest.fn(),
   getErrorMessage: (err, fallback) => err?.response?.data?.detail || fallback,
 }));
 
@@ -17,7 +18,13 @@ beforeEach(() => {
   analyzeImage.mockReset();
   analyzeVideo.mockReset();
   getMyUploads.mockReset();
+  downloadReport.mockReset();
   getMyUploads.mockResolvedValue({ data: [] });
+  // jsdom doesn't implement the Blob URL APIs the download flow uses, and
+  // treats a real click on an <a href="blob:..."> as page navigation.
+  window.URL.createObjectURL = jest.fn(() => 'blob:mock-url');
+  window.URL.revokeObjectURL = jest.fn();
+  window.HTMLAnchorElement.prototype.click = jest.fn();
 });
 
 test('defaults to Image with the fixed AI-Generated Image Detection option', async () => {
@@ -80,6 +87,36 @@ test('a matching file enables Analyze, and a successful scan renders the real ve
   expect(screen.getByText(/Confidence 97.5%/)).toBeInTheDocument();
   expect(screen.getByText('97.5%', { selector: 'b' })).toBeInTheDocument();
   expect(analyzeImage).toHaveBeenCalledTimes(1);
+});
+
+test('clicking Download Report fetches the PDF and triggers a real download for that upload', async () => {
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 7,
+      media_type: 'image',
+      detection_type: 'ai_generated',
+      verdict: 'FAKE',
+      confidence: 97.5,
+      class_scores: { fake: 97.5, real: 2.5 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+    },
+  });
+  downloadReport.mockResolvedValueOnce({ data: new Blob(['%PDF-fake'], { type: 'application/pdf' }) });
+
+  render(<Dashboard onLogout={jest.fn()} />);
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+  await screen.findByText('FAKE', { selector: '.verdict-badge' });
+
+  fireEvent.click(screen.getByRole('button', { name: /download report/i }));
+
+  await waitFor(() => expect(downloadReport).toHaveBeenCalledWith(7));
+  await waitFor(() => expect(window.URL.createObjectURL).toHaveBeenCalled());
+  expect(window.URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
 });
 
 test('a low-confidence scan renders as UNCERTAIN rather than a forced verdict', async () => {

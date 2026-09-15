@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Image as ImageIcon, Film, UploadCloud, LogOut, AlertTriangle } from 'lucide-react';
-import { analyzeImage, analyzeVideo, getMyUploads, getErrorMessage } from '../api';
+import { Image as ImageIcon, Film, UploadCloud, LogOut, AlertTriangle, FileDown } from 'lucide-react';
+import { analyzeImage, analyzeVideo, getMyUploads, downloadReport, getErrorMessage } from '../api';
 
 const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png'];
 const VIDEO_EXTENSIONS = ['mp4', 'mov', 'avi'];
@@ -15,6 +15,7 @@ function Dashboard({ onLogout }) {
   const [error, setError] = useState('');
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [downloadingId, setDownloadingId] = useState(null);
 
   const loadHistory = async () => {
     try {
@@ -78,6 +79,25 @@ function Dashboard({ onLogout }) {
       setError(getErrorMessage(err, 'Analysis failed. Please try again.'));
     }
     setLoading(false);
+  };
+
+  const handleDownloadReport = async (id) => {
+    setDownloadingId(id);
+    setError('');
+    try {
+      const res = await downloadReport(id);
+      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `deepguard_report_${id}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not download the report. Please try again.'));
+    }
+    setDownloadingId(null);
   };
 
   const handleLogout = () => {
@@ -237,6 +257,15 @@ function Dashboard({ onLogout }) {
                   <div className="result-check-label">{detectionLabel(result)}</div>
                   <div className={`verdict-badge ${badgeClass(result.verdict)}`}>{result.verdict}</div>
                   <div className="confidence-text">Confidence {result.confidence.toFixed(1)}%</div>
+                  <button
+                    type="button"
+                    className="download-report-btn"
+                    onClick={() => handleDownloadReport(result.id)}
+                    disabled={downloadingId === result.id}
+                  >
+                    <FileDown size={13} style={{ verticalAlign: -2, marginRight: 6 }} />
+                    {downloadingId === result.id ? 'Preparing…' : 'Download Report (PDF)'}
+                  </button>
                 </div>
 
                 {result.class_scores && (
@@ -298,7 +327,7 @@ function Dashboard({ onLogout }) {
         ) : (
           <table>
             <thead>
-              <tr><th>Check</th><th>Verdict</th><th>Confidence</th><th>Date</th></tr>
+              <tr><th>Check</th><th>Verdict</th><th>Confidence</th><th>Date</th><th>Report</th></tr>
             </thead>
             <tbody>
               {history.map(item => (
@@ -307,6 +336,18 @@ function Dashboard({ onLogout }) {
                   <td><span className={`badge ${badgeClass(item.verdict)}`}>{item.verdict}</span></td>
                   <td>{item.confidence.toFixed(1)}%</td>
                   <td>{new Date(item.uploaded_at).toLocaleString()}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="download-report-icon-btn"
+                      onClick={() => handleDownloadReport(item.id)}
+                      disabled={downloadingId === item.id}
+                      aria-label="Download PDF report"
+                      title="Download PDF report"
+                    >
+                      <FileDown size={15} />
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>

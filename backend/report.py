@@ -1,0 +1,167 @@
+"""
+Generates the downloadable per-analysis PDF report. Packages data that
+already exists (verdict, confidence, class_scores, explanation, heatmap
+image) into a shareable document — no new computation, no new model
+inference, just presentation.
+"""
+import io
+import os
+import textwrap
+
+from reportlab.lib.colors import HexColor
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas as pdfcanvas
+from PIL import Image
+
+INK = HexColor("#1a1a1a")
+DIM = HexColor("#555555")
+LINE = HexColor("#cccccc")
+TRACK = HexColor("#e8e8e8")
+
+VERDICT_COLORS = {
+    "REAL": HexColor("#1a7a4c"),
+    "FAKE": HexColor("#b3261e"),
+    "DEEPFAKE": HexColor("#b3261e"),
+    "FACESWAP": HexColor("#b3261e"),
+    "AI-GENERATED": HexColor("#a06a00"),
+    "UNCERTAIN": HexColor("#666666"),
+}
+
+
+def _class_score_color(key):
+    if key == "real":
+        return HexColor("#1a7a4c")
+    if key == "ai_generated":
+        return HexColor("#a06a00")
+    return HexColor("#b3261e")  # fake, deepfake, faceswap
+
+
+def _detection_label(media_type, detection_type):
+    if media_type == "image":
+        return "AI-Generated Image Check"
+    if detection_type == "ai_generated":
+        return "AI-Generated Video Check"
+    return "Deepfake / Face-Swap Check"
+
+
+def generate_report_pdf(upload) -> bytes:
+    buf = io.BytesIO()
+    c = pdfcanvas.Canvas(buf, pagesize=A4)
+    width, height = A4
+    margin = 20 * mm
+    y = height - margin
+
+    # --- Header ---
+    c.setFont("Courier-Bold", 20)
+    c.setFillColor(INK)
+    c.drawString(margin, y, "DEEPGUARD")
+    c.setFont("Courier", 8)
+    c.setFillColor(DIM)
+    c.drawRightString(width - margin, y, "AI CONTENT ANALYSIS REPORT")
+    y -= 6 * mm
+    c.setStrokeColor(INK)
+    c.setLineWidth(1)
+    c.line(margin, y, width - margin, y)
+    y -= 10 * mm
+
+    # --- Metadata ---
+    c.setFont("Courier", 9)
+    c.setFillColor(DIM)
+    label = _detection_label(upload.media_type, upload.detection_type)
+    c.drawString(margin, y, f"CHECK: {label.upper()}")
+    y -= 5 * mm
+    c.drawString(margin, y, f"ANALYZED: {upload.uploaded_at.strftime('%Y-%m-%d %H:%M UTC')}")
+    y -= 5 * mm
+    c.drawString(margin, y, f"REPORT ID: #{upload.id}")
+    y -= 12 * mm
+
+    # --- Verdict ---
+    verdict_color = VERDICT_COLORS.get(upload.verdict, INK)
+    c.setFont("Courier-Bold", 28)
+    c.setFillColor(verdict_color)
+    c.drawString(margin, y, upload.verdict)
+    y -= 8 * mm
+    c.setFont("Courier", 11)
+    c.setFillColor(INK)
+    c.drawString(margin, y, f"Confidence: {upload.confidence:.1f}%")
+    y -= 12 * mm
+
+    # --- Per-class signal breakdown (mirrors the web UI's signal bars) ---
+    if upload.class_scores:
+        c.setFont("Courier-Bold", 9)
+        c.setFillColor(INK)
+        c.drawString(margin, y, "SIGNAL BREAKDOWN")
+        y -= 7 * mm
+        bar_width = width - 2 * margin
+
+        for key, pct in sorted(upload.class_scores.items(), key=lambda kv: -kv[1]):
+            c.setFont("Courier", 9)
+            c.setFillColor(INK)
+            c.drawString(margin, y, key.replace("_", "-").upper())
+            c.drawRightString(width - margin, y, f"{pct:.1f}%")
+            y -= 3.5 * mm
+            c.setFillColor(TRACK)
+            c.rect(margin, y - 3 * mm, bar_width, 3 * mm, fill=1, stroke=0)
+            c.setFillColor(_class_score_color(key))
+            c.rect(margin, y - 3 * mm, bar_width * min(pct, 100) / 100, 3 * mm, fill=1, stroke=0)
+            y -= 8 * mm
+        y -= 4 * mm
+
+    # --- Explanation ---
+    if upload.explanation:
+        c.setFont("Courier-Bold", 9)
+        c.setFillColor(INK)
+        c.drawString(margin, y, "DETECTION REPORT")
+        y -= 7 * mm
+        c.setFont("Helvetica", 10)
+        c.setFillColor(INK)
+        line_height = 13
+        for line in textwrap.wrap(upload.explanation, width=95):
+            c.drawString(margin, y, line)
+            y -= line_height
+        y -= 6 * mm
+
+    # --- Heatmap image ---
+    if upload.heatmap_path and os.path.exists(upload.heatmap_path):
+        with Image.open(upload.heatmap_path) as img:
+            img_w_px, img_h_px = img.size
+        display_w = width - 2 * margin
+        display_h = display_w * img_h_px / img_w_px
+        # Cap height so it never collides with the footer; shrink width to match.
+        max_h = 80 * mm
+        if display_h > max_h:
+            display_h = max_h
+            display_w = display_h * img_w_px / img_h_px
+
+        if y - display_h < 30 * mm:
+            c.showPage()
+            y = height - margin
+
+        c.setFont("Courier-Bold", 9)
+        c.setFillColor(INK)
+        c.drawString(margin, y, "GRAD-CAM HEATMAP")
+        y -= 6 * mm
+        c.drawImage(
+            ImageReader(upload.heatmap_path), margin, y - display_h,
+            width=display_w, height=display_h, preserveAspectRatio=True,
+        )
+        y -= display_h + 5 * mm
+        c.setFont("Helvetica-Oblique", 8)
+        c.setFillColor(DIM)
+        c.drawString(margin, y, "Highlighted (warm-colored) regions show where the model focused most when making its decision.")
+
+    # --- Footer ---
+    c.setFont("Courier", 7)
+    c.setFillColor(DIM)
+    footer_lines = [
+        "Generated by DeepGuard — verdict produced by a real trained model on this",
+        "upload, not fabricated. Verify independently for high-stakes decisions.",
+    ]
+    c.drawString(margin, 18 * mm, footer_lines[0])
+    c.drawString(margin, 15 * mm, footer_lines[1])
+
+    c.showPage()
+    c.save()
+    return buf.getvalue()

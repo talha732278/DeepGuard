@@ -236,3 +236,42 @@ def test_apply_uncertainty_at_or_above_threshold_keeps_raw_verdict():
     assert apply_uncertainty("FAKE", UNCERTAIN_THRESHOLD) == "FAKE"
     assert apply_uncertainty("REAL", 99.9) == "REAL"
     assert apply_uncertainty("AI-GENERATED", 100.0) == "AI-GENERATED"
+
+
+# ---------- downloadable PDF report ----------
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_download_report_returns_a_real_pdf():
+    _, headers = _signup_and_login("report")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=headers,
+            files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    upload_id = analyze_resp.json()["id"]
+
+    resp = client.get(f"/my-uploads/{upload_id}/report", headers=headers)
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "application/pdf"
+    assert resp.content.startswith(b"%PDF")
+    assert len(resp.content) > 1000  # not an empty/broken PDF
+
+
+def test_download_report_requires_auth():
+    resp = client.get("/my-uploads/1/report")
+    assert resp.status_code == 401
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_download_report_rejects_other_users_uploads():
+    _, headers_a = _signup_and_login("reportA")
+    _, headers_b = _signup_and_login("reportB")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=headers_a,
+            files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    upload_id = analyze_resp.json()["id"]
+
+    resp = client.get(f"/my-uploads/{upload_id}/report", headers=headers_b)
+    assert resp.status_code == 404

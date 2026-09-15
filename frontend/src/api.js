@@ -40,3 +40,9 @@ export const getErrorMessage = (err, fallback = 'Something went wrong. Please tr
 export const getMyUploads = () => axios.get(`${API_URL}/my-uploads`, authHeader());
 
 export const getModelTransparency = () => axios.get(`${API_URL}/model-transparency`);
+
+export const downloadReport = (uploadId) =>
+  axios.get(`${API_URL}/my-uploads/${uploadId}/report`, {
+    ...authHeader(),
+    responseType: 'blob',
+  });

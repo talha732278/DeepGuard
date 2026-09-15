@@ -22,6 +22,7 @@ passlib==1.7.4
 bcrypt==4.0.1
 python-multipart==0.0.32
 python-dotenv==1.2.3
+reportlab==5.0.1
 
 # Dataset acquisition scripts (download_deepaction.py, load_data.py, etc.)
 datasets==5.0.1

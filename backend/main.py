@@ -2,6 +2,7 @@ from fastapi import FastAPI, Depends, Form, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import Response
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 import json, os, shutil, torch, torch.nn as nn
@@ -15,6 +16,7 @@ from pytorch_grad_cam.utils.image import show_cam_on_image
 
 import models, schemas, auth
 from database import engine, get_db, Base
+from report import generate_report_pdf
 
 Base.metadata.create_all(bind=engine)
 
@@ -437,6 +439,25 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
 @app.get("/my-uploads", response_model=list[schemas.UploadOut])
 def get_my_uploads(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
     return db.query(models.Upload).filter(models.Upload.user_id == current_user.id).order_by(models.Upload.uploaded_at.desc()).all()
+
+@app.get("/my-uploads/{upload_id}/report")
+def download_report(upload_id: int, db: Session = Depends(get_db),
+                     current_user: models.User = Depends(auth.get_current_user)):
+    """Packages an existing analysis (verdict, confidence, class_scores,
+    explanation, heatmap) into a downloadable PDF — no new inference, just
+    presentation of data that's already real."""
+    record = db.query(models.Upload).filter(
+        models.Upload.id == upload_id, models.Upload.user_id == current_user.id
+    ).first()
+    if not record:
+        raise HTTPException(status_code=404, detail="Upload not found")
+
+    pdf_bytes = generate_report_pdf(record)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="deepguard_report_{upload_id}.pdf"'},
+    )
 
 @app.get("/model-transparency")
 def get_model_transparency():

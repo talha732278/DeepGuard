@@ -424,6 +424,48 @@ body::before {
   text-transform: uppercase;
 }
 
+.download-report-btn {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 16px;
+  padding: 9px 16px;
+  border: 1.5px solid var(--ink);
+  background: transparent;
+  color: var(--ink);
+  font: 600 10.5px/1 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.download-report-btn:hover:not(:disabled) {
+  transform: translate(-2px, -2px);
+  box-shadow: 4px 4px 0 var(--verm);
+}
+
+.download-report-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.download-report-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1.5px solid var(--line2);
+  background: transparent;
+  color: var(--ink2);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.download-report-icon-btn:hover:not(:disabled) {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.download-report-icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
 /* signal readout — real per-class probability bars */
 .signal-readout {
   margin-top: 22px;
@@ -1034,6 +1076,27 @@ body:has(.dashboard-wrapper, .auth-wrapper, .landing-page, .transparency-page)::
 .dashboard-wrapper .verdict-badge.uncertain { color: var(--c-text-dim); text-shadow: none; }
 
 .dashboard-wrapper .confidence-text { color: var(--c-text-dim); }
+
+.dashboard-wrapper .download-report-btn {
+  border-color: var(--c-line-bright);
+  color: var(--c-text);
+}
+
+.dashboard-wrapper .download-report-btn:hover:not(:disabled) {
+  border-color: var(--c-green);
+  color: var(--c-green);
+  box-shadow: 4px 4px 0 rgba(77, 255, 160, 0.25);
+}
+
+.dashboard-wrapper .download-report-icon-btn {
+  border-color: var(--c-line-bright);
+  color: var(--c-text-dim);
+}
+
+.dashboard-wrapper .download-report-icon-btn:hover:not(:disabled) {
+  border-color: var(--c-green);
+  color: var(--c-green);
+}
 
 .dashboard-wrapper .signal-readout { border-top-color: var(--c-line); }
 .dashboard-wrapper .sig-top { color: var(--c-text-dim); }
