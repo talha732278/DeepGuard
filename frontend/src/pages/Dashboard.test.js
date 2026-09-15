@@ -359,6 +359,34 @@ test('a video scan renders real codec/FPS/resolution technical metadata', async 
   expect(screen.getByText('1280x720')).toBeInTheDocument();
 });
 
+test('a video scan with a real embedded creation date renders it alongside the technical metadata', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 16,
+      media_type: 'video',
+      detection_type: 'deepfake',
+      verdict: 'FACESWAP',
+      confidence: 77.1,
+      class_scores: { faceswap: 77.1, real: 21.2, deepfake: 1.7 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+      file_metadata: { codec: 'h264', fps: 25.0, resolution: '1280x720', creation_date: '2023-05-14 10:22:31' },
+    },
+  });
+
+  renderDashboard();
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  fireEvent.click(screen.getByText(/^Video$/));
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('FACESWAP', { selector: '.verdict-badge' });
+  expect(screen.getByText('2023-05-14 10:22:31')).toBeInTheDocument();
+  expect(screen.getByText('h264')).toBeInTheDocument();
+});
+
 test('a video scan with no readable technical metadata shows the honest video-specific message', async () => {
   analyzeVideo.mockResolvedValueOnce({
     data: {

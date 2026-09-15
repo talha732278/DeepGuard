@@ -6,13 +6,18 @@ upload directory (see conftest.py), so they never touch real user data.
 """
 import hashlib
 import os
+import shutil
+import subprocess
 
 import pytest
 from fastapi.testclient import TestClient
 
 import models
 from database import SessionLocal
-from main import app, apply_uncertainty, UNCERTAIN_THRESHOLD, compute_review_status, verdict_options_for, extract_video_metadata
+from main import (
+    app, apply_uncertainty, UNCERTAIN_THRESHOLD, compute_review_status, verdict_options_for,
+    extract_video_metadata, extract_video_creation_metadata,
+)
 from report import _timeline_label, _format_timestamp, _build_timeline_segments, _format_timeline_summary
 
 client = TestClient(app)
@@ -406,6 +411,72 @@ def test_extract_video_metadata_returns_none_for_unreadable_file(tmp_path):
     bogus = tmp_path / "not_a_video.mp4"
     bogus.write_bytes(b"this is definitely not a video")
     assert extract_video_metadata(str(bogus)) is None
+
+
+@pytest.mark.skipif(not os.path.exists(DEEPFAKE_VIDEO), reason="sample video not present on this machine")
+def test_extract_video_creation_metadata_filters_the_unset_sentinel():
+    """Real dataset/research videos typically never had creation_time set
+    at all — MP4 then reports the container's zero-value sentinel
+    (1904-01-01, the QuickTime epoch), which must NOT be surfaced as if
+    it were a real date."""
+    assert extract_video_creation_metadata(DEEPFAKE_VIDEO) is None
+
+
+def test_extract_video_creation_metadata_returns_none_for_unreadable_file(tmp_path):
+    bogus = tmp_path / "not_a_video.mp4"
+    bogus.write_bytes(b"this is definitely not a video")
+    assert extract_video_creation_metadata(str(bogus)) is None
+
+
+@pytest.mark.skipif(
+    not os.path.exists(DEEPFAKE_VIDEO) or not shutil.which("ffmpeg"),
+    reason="sample video or ffmpeg not available on this machine",
+)
+def test_extract_video_creation_metadata_returns_a_real_creation_date(tmp_path):
+    """Builds a real, genuinely playable MP4 (via `ffmpeg -c copy` — a
+    remux, not a hand-crafted fake) with a real embedded creation_time
+    atom, then verifies hachoir round-trips that exact value back."""
+    fixture = tmp_path / "with_creation_date.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", DEEPFAKE_VIDEO, "-c", "copy",
+            "-metadata", "creation_time=2023-05-14T10:22:31.000000Z",
+            str(fixture),
+        ],
+        check=True, capture_output=True,
+    )
+    metadata = extract_video_creation_metadata(str(fixture))
+    assert metadata is not None
+    assert metadata["creation_date"] == "2023-05-14 10:22:31"
+
+
+@pytest.mark.skipif(
+    not os.path.exists(DEEPFAKE_VIDEO) or not shutil.which("ffmpeg"),
+    reason="sample video or ffmpeg not available on this machine",
+)
+def test_analyze_video_includes_a_real_creation_date_when_present(tmp_path):
+    fixture = tmp_path / "with_creation_date.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", DEEPFAKE_VIDEO, "-c", "copy",
+            "-metadata", "creation_time=2023-05-14T10:22:31.000000Z",
+            str(fixture),
+        ],
+        check=True, capture_output=True,
+    )
+    _, headers = _signup_and_login("vidcreation")
+    with open(fixture, "rb") as f:
+        resp = client.post(
+            "/analyze/video", headers=headers,
+            files={"file": ("with_creation_date.mp4", f, "video/mp4")},
+            data={"detection_type": "deepfake"},
+        )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["file_metadata"]["creation_date"] == "2023-05-14 10:22:31"
+    # codec/fps/resolution should still be present alongside it
+    assert "codec" in data["file_metadata"]
+    assert "resolution" in data["file_metadata"]
 
 
 def test_download_report_for_video_includes_timeline_without_error():

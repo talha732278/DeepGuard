@@ -52,6 +52,7 @@ METADATA_LABELS = {
     "codec": "Codec",
     "fps": "Frame Rate (FPS)",
     "resolution": "Resolution",
+    "creation_date": "Created",
 }
 
 

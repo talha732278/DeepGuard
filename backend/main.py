@@ -11,6 +11,8 @@ from torchvision import transforms, models as tv_models
 from PIL import Image, UnidentifiedImageError
 from PIL.ExifTags import TAGS, GPSTAGS
 import cv2
+from hachoir.parser import createParser
+from hachoir.metadata import extractMetadata
 import numpy as np
 from pytorch_grad_cam import GradCAM
 from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
@@ -308,10 +310,7 @@ def is_valid_video_file(path):
 def extract_video_metadata(path):
     """Basic technical video metadata — codec, frame rate, resolution.
     No new dependency: cv2.VideoCapture (already used for frame extraction
-    and validation) exposes all of this directly. Deeper container/creation
-    metadata (embedded creation date, provenance manifests like C2PA) is
-    NOT attempted here — that would need a different library and hasn't
-    been asked for."""
+    and validation) exposes all of this directly."""
     cap = cv2.VideoCapture(path)
     if not cap.isOpened():
         cap.release()
@@ -332,6 +331,44 @@ def extract_video_metadata(path):
     if width and height:
         metadata["resolution"] = f"{width}x{height}"
     return metadata or None
+
+# The MP4/QuickTime container format stores creation time as seconds since
+# 1904-01-01 (the Mac HFS epoch). A file that never had this field set
+# reports a raw value of 0, which decodes to exactly this timestamp — not
+# a real creation date. hachoir doesn't distinguish "unset" from "genuinely
+# midnight on 1904-01-01", so this sentinel is filtered out explicitly
+# rather than ever being shown to a user as if it were real.
+_MP4_EPOCH_SENTINEL = datetime(1904, 1, 1, 0, 0, 0)
+
+def extract_video_creation_metadata(path):
+    """Container-level creation metadata (e.g. an MP4 `creation_time` atom)
+    — distinct from codec/FPS/resolution (which cv2 reads directly): this
+    lives in MP4/MOV metadata boxes. Uses hachoir (pure Python, no native
+    library dependency, unlike pymediainfo which needs the MediaInfo
+    shared library installed separately). Most re-encoded or dataset video
+    files never had this field set at all — that absence is real and is
+    surfaced as None, not papered over with the container's zero-value
+    sentinel date."""
+    try:
+        parser = createParser(path)
+        if not parser:
+            return None
+        with parser:
+            metadata = extractMetadata(parser)
+    except Exception:
+        return None
+    if not metadata:
+        return None
+
+    result = {}
+    for item in metadata:
+        if item.key == "creation_date" and item.values:
+            value = item.values[0].value
+            if isinstance(value, datetime) and value != _MP4_EPOCH_SENTINEL:
+                result["creation_date"] = value.strftime("%Y-%m-%d %H:%M:%S")
+        elif item.key == "producer" and item.values and item.values[0].value:
+            result["software"] = str(item.values[0].value)
+    return result or None
 
 def sha256_of_file(path):
     """Evidence-integrity hash of exactly what's stored on disk — lets a
@@ -594,6 +631,9 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
 
     file_hash = sha256_of_file(file_path)
     video_metadata = extract_video_metadata(file_path)
+    creation_metadata = extract_video_creation_metadata(file_path)
+    if creation_metadata:
+        video_metadata = {**(video_metadata or {}), **creation_metadata}
     review_status = compute_review_status(results["verdict"])
 
     record = models.Upload(
