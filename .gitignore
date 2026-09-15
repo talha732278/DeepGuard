@@ -37,6 +37,10 @@ backend/__pycache__/
 
 # Eval artifacts
 eval_results.json
+df26_eval_results.json
+df26_eval_progress.jsonl
+df26_eval.log
+train_image_model_30k.log
 
 # Python
 __pycache__/

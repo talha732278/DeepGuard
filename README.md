@@ -104,7 +104,7 @@ CI runs both automatically on every push — see `.github/workflows/ci.yml`. Not
 
 ## Known limitations
 
-- Trained on FaceForensics++ (deepfake/face-swap) and DeepAction (AI-generated video vs. Pexels footage) — narrower and smaller than production-scale benchmarks, so expect weaker generalization to manipulation methods or generators not represented in training
+- Trained on FaceForensics++ (deepfake/face-swap) and DeepAction (AI-generated video vs. Pexels footage) — narrower and smaller than production-scale benchmarks, so expect weaker generalization to manipulation methods or generators not represented in training. This isn't hypothetical: evaluated against [DF26](https://huggingface.co/datasets/DF26/DF26), a 2026-09 benchmark of 10 modern generators (Grok Imagine, Kling 3.0, Veo 3.1, etc.), both video models score close to random chance (macro ROC-AUC ~50) — see `MODEL_CARD.md` for the full per-generator breakdown
 - No production deployment/hosting config yet — this is a local-dev setup
 - Full experiment history, including approaches that were tried and *not* adopted (face-cropping didn't net out as a win), is in `MODEL_CARD.md` — worth reading before trusting any single number here
 

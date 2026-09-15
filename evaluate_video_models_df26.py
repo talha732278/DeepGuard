@@ -29,7 +29,26 @@ from sklearn.metrics import accuracy_score, roc_auc_score
 from torchvision import models as tv_models, transforms
 
 DF26_DIR = "video_datasets/DF26"
+PROGRESS_FILE = "df26_eval_progress.jsonl"
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
+def load_progress():
+    """Reads any already-computed per-clip results from a prior (possibly
+    interrupted) run. Returns {path: {"generator": str|None, "dfp": float,
+    "sfp": float}}. This machine has already lost eval progress to an
+    interruption once — every clip's result is appended here as soon as
+    it's computed, so a kill never costs more than the one in-flight clip."""
+    progress = {}
+    if os.path.exists(PROGRESS_FILE):
+        with open(PROGRESS_FILE) as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                rec = json.loads(line)
+                progress[rec["path"]] = rec
+    return progress
 
 transform = transforms.Compose(
     [
@@ -189,11 +208,19 @@ def main():
     n_real = sum(1 for _, g in clips if g is None)
     print(f"Found {len(clips)} clips ({n_real} real, {len(clips) - n_real} fake across {len(set(g for _, g in clips if g))} generators)")
 
-    real_probs = {"deepfake_model": [], "synthetic_model": []}
-    fake_probs_by_generator = defaultdict(lambda: {"deepfake_model": [], "synthetic_model": []})
+    progress = load_progress()
+    already_done = sum(1 for path, _ in clips if path in progress)
+    if already_done:
+        print(f"Resuming: {already_done}/{len(clips)} clips already in {PROGRESS_FILE}, skipping those")
+
     skipped = 0
+    progress_fh = open(PROGRESS_FILE, "a")
+    processed_this_run = 0
 
     for i, (path, generator) in enumerate(clips):
+        if path in progress:
+            continue
+
         frames = extract_frames_from_video(path)
         if not frames:
             skipped += 1
@@ -202,17 +229,33 @@ def main():
         dfp = deepfake_fake_prob(frames, manipulation_model, manipulation_feature_extractor, temporal_gru)
         sfp = synthetic_fake_prob(frames, synthetic_model)
 
+        rec = {"path": path, "generator": generator, "dfp": dfp, "sfp": sfp}
+        progress[path] = rec
+        progress_fh.write(json.dumps(rec) + "\n")
+        progress_fh.flush()
+        processed_this_run += 1
+
+        if processed_this_run % 50 == 0:
+            print(f"  processed {i+1}/{len(clips)} ({processed_this_run} new this run)", flush=True)
+
+    progress_fh.close()
+    print(f"\nDone. {processed_this_run} new this run, {already_done} resumed from prior run(s), skipped {skipped} unreadable clips.\n")
+
+    # Rebuild the per-model score lists from the full merged progress
+    # (previously recorded + newly computed) so results are correct
+    # whether this run started fresh or resumed.
+    real_probs = {"deepfake_model": [], "synthetic_model": []}
+    fake_probs_by_generator = defaultdict(lambda: {"deepfake_model": [], "synthetic_model": []})
+    for path, generator in clips:
+        rec = progress.get(path)
+        if rec is None:
+            continue
         if generator is None:
-            real_probs["deepfake_model"].append(dfp)
-            real_probs["synthetic_model"].append(sfp)
+            real_probs["deepfake_model"].append(rec["dfp"])
+            real_probs["synthetic_model"].append(rec["sfp"])
         else:
-            fake_probs_by_generator[generator]["deepfake_model"].append(dfp)
-            fake_probs_by_generator[generator]["synthetic_model"].append(sfp)
-
-        if (i + 1) % 50 == 0:
-            print(f"  processed {i+1}/{len(clips)}", flush=True)
-
-    print(f"\nDone. Skipped {skipped} unreadable clips.\n")
+            fake_probs_by_generator[generator]["deepfake_model"].append(rec["dfp"])
+            fake_probs_by_generator[generator]["synthetic_model"].append(rec["sfp"])
 
     results = {}
     for model_name in ["deepfake_model", "synthetic_model"]:

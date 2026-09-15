@@ -96,6 +96,62 @@ step changed either the split methodology or the training data, so these
 aren't a clean ablation against each other — each number is honestly
 measured at the time, not a controlled improvement study.
 
+## DF26 unseen-generator evaluation (2026-09-15)
+
+The eval results above measure in-distribution accuracy — held-out data
+drawn from the *same* pool the models trained on. That says nothing about
+how they handle content from generators they've never seen, which is the
+realistic deployment scenario. To measure that honestly, the two video
+production checkpoints (`checkpoints_video_v2_temporal`, the deepfake/
+face-swap verdict; `checkpoints_video_synthetic`, the AI-generated-video
+verdict) were evaluated against
+[DF26](https://huggingface.co/datasets/DF26/DF26), a benchmark released
+2026-09 containing 271 real + 2,420 fake talking-head clips from 10
+generators (Grok Imagine, Kling 3.0, Veo 3.1, Wan 2.6, HunyuanVideo 1.5,
+LTX 2.3, Wan 2.2) — none represented in either model's training data
+(FaceForensics++'s `Deepfakes`/`FaceSwap` methods; DeepAction's
+`BDAnimateDiffLightning`/`CogVideoX5B`/`RunwayML`/`StableDiffusion`/`Veo`/
+`VideoPoet`). DF26's license is evaluation-only — this measures the
+models, it never trains on DF26.
+
+`evaluate_video_models_df26.py` mirrors `backend/main.py`'s exact
+inference logic (same frame sampling, GRU feature-sequence aggregation,
+median aggregation) rather than an approximation, and treats the
+deepfake/face-swap model's prediction as "fake" whenever it says anything
+other than "real" (DF26 has no faceswap-specific ground truth to compare
+against). For each generator, the eval set is all 271 real clips plus that
+generator's fake clips — same methodology as DF26's own paper, for direct
+comparability.
+
+| Generator | Deepfake/face-swap model<br>(acc / ROC-AUC) | AI-generated-video model<br>(acc / ROC-AUC) |
+|---|---|---|
+| Grok Imagine | 50.43% / 39.49 | 44.89% / 34.60 |
+| HunyuanVideo 1.5 (I2V) | 47.05% / 46.92 | 47.05% / 45.17 |
+| HunyuanVideo 1.5 (T2V) | 47.42% / 47.82 | 62.36% / 66.17 |
+| Kling 3.0 | 60.77% / 64.09 | 43.71% / 28.54 |
+| LTX 2.3 (I2V) | 54.43% / 59.84 | 53.69% / 57.25 |
+| LTX 2.3 (T2V) | 46.86% / 41.78 | 56.27% / 60.10 |
+| Veo 3.1 | 47.35% / 35.91 | 50.11% / 46.32 |
+| Wan 2.2 (I2V) | 50.92% / 52.59 | 55.35% / 57.09 |
+| Wan 2.2 (T2V) | 57.56% / 64.44 | 52.95% / 56.99 |
+| Wan 2.6 | 50.64% / 45.72 | 60.47% / 64.38 |
+| **Macro average** | **51.34% / 49.86** | **52.69% / 51.66** |
+
+**Both models are, on average, indistinguishable from random guessing**
+(ROC-AUC ≈ 50) against generators they haven't trained on — and on some
+individual generators (Grok Imagine vs. the deepfake model, Kling 3.0 vs.
+the synthetic model), AUC drops *below* 50, meaning the model's ranking is
+actively anti-correlated with the truth, worse than a coin flip. A few
+generators land somewhat better (Kling 3.0, Wan 2.2/2.6, LTX 2.3, roughly
+55-65%), but nothing here supports a claim of real-world robustness to
+current-generation content. This is a direct, measured confirmation of the
+narrow-training-data diagnosis that motivated this work — not a new
+finding in kind, but the first time it's backed by numbers instead of
+architectural reasoning alone. Fixing it requires actual training-data
+diversity (Celeb-DF++ for face-swap, GenVidBench/AVGen-Bench for
+AI-generated video) — deferred to a more capable machine than this one;
+DF26 itself cannot be used for that, by license.
+
 ## Known data issues found during this audit
 
 - `video_frames_v2_clean` and `video_frames_synthetic_clean` (the proper,
