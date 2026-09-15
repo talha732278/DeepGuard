@@ -211,3 +211,14 @@ def test_my_uploads_isolated_per_user():
     resp_b = client.get("/my-uploads", headers=headers_b)
     assert len(resp_a.json()) == 1
     assert len(resp_b.json()) == 0
+
+
+# ---------- model transparency ----------
+
+def test_model_transparency_is_public():
+    resp = client.get("/model-transparency")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "in_distribution" in data
+    assert "df26_cross_generator" in data
+    assert data["df26_cross_generator"]["models"]["deepfake_faceswap"]["macro_avg_roc_auc_pct"] < 55

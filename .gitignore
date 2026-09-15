@@ -56,3 +56,8 @@ frontend/build/
 # Vendored third-party benchmark repo (has its own git history; not used
 # by our pipeline — see MODEL_CARD.md)
 DeepfakeBench/
+
+# Local helper tools + auth artifacts — NEVER commit (tools/token.txt and
+# tools/rclone_auth.log contain a real OAuth access/refresh token in
+# plaintext from the Celeb-DF++ OneDrive download setup)
+tools/

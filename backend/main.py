@@ -4,7 +4,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
-import os, shutil, torch, torch.nn as nn
+import json, os, shutil, torch, torch.nn as nn
 from torchvision import transforms, models as tv_models
 from PIL import Image, UnidentifiedImageError
 import cv2
@@ -416,6 +416,19 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
 @app.get("/my-uploads", response_model=list[schemas.UploadOut])
 def get_my_uploads(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
     return db.query(models.Upload).filter(models.Upload.user_id == current_user.id).order_by(models.Upload.uploaded_at.desc()).all()
+
+@app.get("/model-transparency")
+def get_model_transparency():
+    """Public (no auth) — serves curated, real eval numbers for the honesty
+    page: current in-distribution accuracy plus the DF26 cross-generator
+    results, including the near-chance ones. Not derived per-request; just
+    exposes the same numbers already in MODEL_CARD.md so the frontend can
+    display them without duplicating them by hand."""
+    path = os.path.join(os.path.dirname(__file__), "data", "model_transparency.json")
+    if not os.path.exists(path):
+        raise HTTPException(status_code=503, detail="Model transparency data is not available on this server.")
+    with open(path) as f:
+        return json.load(f)
 
 @app.post("/feedback/{upload_id}")
 def submit_feedback(upload_id: int, feedback: str, db: Session = Depends(get_db),

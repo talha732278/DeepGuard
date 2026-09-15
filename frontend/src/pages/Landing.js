@@ -35,6 +35,7 @@ function Landing({ isLoggedIn }) {
             <span className="brand-mark"><ShieldCheck size={22} strokeWidth={2} /></span>DeepGuard
           </div>
           <div className="landing-nav-links">
+            <Link to="/transparency" className="nav-btn">Model Transparency</Link>
             {isLoggedIn ? (
               <Link to="/dashboard" className="nav-btn nav-btn-primary">Go to Dashboard</Link>
             ) : (

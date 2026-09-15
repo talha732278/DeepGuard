@@ -804,18 +804,19 @@ tr:hover td { background: var(--paper2); }
    existing real backend data — nothing fabricated is introduced.
    ============================================================ */
 
-body:has(.dashboard-wrapper, .auth-wrapper, .landing-page) {
+body:has(.dashboard-wrapper, .auth-wrapper, .landing-page, .transparency-page) {
   background: #050a07;
 }
 
-body:has(.dashboard-wrapper, .auth-wrapper, .landing-page)::before {
+body:has(.dashboard-wrapper, .auth-wrapper, .landing-page, .transparency-page)::before {
   opacity: 0.12;
   mix-blend-mode: overlay;
 }
 
 .dashboard-wrapper,
 .auth-wrapper,
-.landing-page {
+.landing-page,
+.transparency-page {
   --c-bg: #050a07;
   --c-panel: #0a1210;
   --c-panel2: #0e1a16;
@@ -1370,4 +1371,204 @@ body:has(.dashboard-wrapper, .auth-wrapper, .landing-page)::before {
   .type-toggle, .detection-options { flex-direction: column; }
   .type-btn, .detection-pill { border-right: none; border-bottom: 1.5px solid var(--ink); }
   .type-btn:last-child, .detection-pill:last-child { border-bottom: none; }
+}
+
+/* ============================================================
+   Model Transparency page — same neon console theme.
+   Scoped under .transparency-page (root div in Transparency.js).
+   ============================================================ */
+
+.transparency-page { background: var(--c-bg); color: var(--c-text); min-height: 100vh; }
+
+.transparency-inner { padding: 40px 24px 80px; max-width: 900px; }
+
+.transparency-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 11px/1 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--c-text-dim);
+  text-decoration: none;
+  margin-bottom: 32px;
+}
+
+.transparency-back:hover { color: var(--c-green); }
+
+.transparency-hero .kick { color: var(--c-green); margin-bottom: 14px; }
+.transparency-hero .kick::before { background: var(--c-green); }
+
+.transparency-hero h1 {
+  font-family: var(--sans);
+  font-weight: 800;
+  text-transform: uppercase;
+  font-size: clamp(1.8rem, 4vw, 2.6rem);
+  color: var(--c-text);
+  margin-bottom: 16px;
+}
+
+.transparency-subtitle {
+  color: var(--c-text-dim);
+  font-size: 1rem;
+  line-height: 1.65;
+  max-width: 640px;
+}
+
+.transparency-loading {
+  font: 500 11px/1.8 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--c-text-dim);
+  padding: 40px 0;
+}
+
+.transparency-section {
+  margin-top: 56px;
+  padding-top: 40px;
+  border-top: 1px solid var(--c-line-bright);
+}
+
+.transparency-section .kick { color: var(--c-green); margin-bottom: 14px; }
+.transparency-section .kick::before { background: var(--c-green); }
+
+.transparency-section h2 {
+  font-family: var(--sans);
+  font-weight: 800;
+  text-transform: uppercase;
+  font-size: clamp(1.3rem, 3vw, 1.8rem);
+  color: var(--c-text);
+  margin-bottom: 14px;
+}
+
+.transparency-note {
+  color: var(--c-text-dim);
+  font-size: 0.9rem;
+  line-height: 1.65;
+  max-width: 680px;
+  margin-bottom: 22px;
+}
+
+.transparency-note code {
+  font-family: var(--mono);
+  color: var(--c-text);
+  background: var(--c-panel2);
+  padding: 1px 5px;
+}
+
+.transparency-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.transparency-card {
+  position: relative;
+  background: var(--c-panel);
+  border: 1px solid var(--c-line-bright);
+  padding: 22px;
+}
+
+.transparency-card::before,
+.transparency-card::after {
+  content: "";
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+}
+
+.transparency-card::before {
+  top: -1px;
+  left: -1px;
+  border-top: 2px solid var(--c-green);
+  border-left: 2px solid var(--c-green);
+}
+
+.transparency-card::after {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 2px solid var(--c-green);
+  border-right: 2px solid var(--c-green);
+}
+
+.transparency-card-label {
+  font: 600 10px/1.5 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--c-text-dim);
+  margin-bottom: 10px;
+}
+
+.transparency-card-value {
+  font-family: var(--mono);
+  font-size: 2rem;
+  color: var(--c-green);
+  text-shadow: 0 0 16px rgba(77, 255, 160, 0.35);
+}
+
+.transparency-card-sub {
+  font: 500 10px/1.6 var(--mono);
+  color: var(--c-text-dim);
+  margin-top: 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.transparency-table-block { margin-bottom: 36px; }
+
+.transparency-table-block h3 {
+  font-family: var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 1rem;
+  color: var(--c-text);
+  margin-bottom: 14px;
+}
+
+.transparency-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--c-line-bright);
+  background: var(--c-panel);
+}
+
+.transparency-table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.transparency-table-wrap th {
+  text-align: left;
+  padding: 12px 14px;
+  font: 600 10px/1 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--c-text-dim);
+  border-bottom: 1px solid var(--c-line-bright);
+}
+
+.transparency-table-wrap td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--c-line);
+  color: var(--c-text-dim);
+}
+
+.transparency-table-wrap tr:hover td { background: var(--c-panel2); }
+
+.transparency-table-wrap tr.below-chance td {
+  color: var(--c-red);
+}
+
+.transparency-table-wrap tr.macro-row td {
+  color: var(--c-text);
+  font-weight: 700;
+  border-top: 1px solid var(--c-line-bright);
+  border-bottom: none;
+}
+
+@media (max-width: 720px) {
+  .transparency-cards { grid-template-columns: 1fr; }
 }
