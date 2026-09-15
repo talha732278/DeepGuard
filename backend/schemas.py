@@ -27,6 +27,7 @@ class UploadOut(BaseModel):
     explanation: Optional[str] = None
     file_hash: Optional[str] = None
     timeline: Optional[List[Dict]] = None
+    file_metadata: Optional[Dict] = None
     uploaded_at: datetime
     user_feedback: Optional[str] = None
     class Config:

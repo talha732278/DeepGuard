@@ -27,6 +27,31 @@ REAL_VIDEO = os.path.join(
 AI_GENERATED_VIDEO = os.path.join(
     PROJECT_ROOT, "video_datasets", "DeepAction", "fake", "BDAnimateDiffLightning_12_e.mp4",
 )
+IMAGE_CHECKPOINT = os.path.join(PROJECT_ROOT, "checkpoints", "best_model.pth")
+
+
+def _make_image_with_exif(path):
+    """Builds a real JPEG with real, readable EXIF (camera, capture time,
+    GPS) so the metadata-extraction path can be tested against genuine
+    tag data rather than a mock."""
+    from PIL import Image
+    from PIL.TiffImagePlugin import IFDRational
+
+    img = Image.new("RGB", (200, 150), color=(120, 40, 200))
+    exif = Image.Exif()
+    exif[271] = "Apple"  # Make
+    exif[272] = "iPhone 13 Pro"  # Model
+    exif[305] = "TestSoftware"  # Software
+    exif_ifd = exif.get_ifd(0x8769)
+    exif_ifd[36867] = "2023:05:14 10:22:31"  # DateTimeOriginal
+    exif_ifd[42036] = "iPhone back camera"  # LensModel
+    gps_ifd = exif.get_ifd(0x8825)
+    gps_ifd[1] = "N"
+    gps_ifd[2] = (IFDRational(31, 1), IFDRational(31, 1), IFDRational(1234, 100))
+    gps_ifd[3] = "E"
+    gps_ifd[4] = (IFDRational(74, 1), IFDRational(21, 1), IFDRational(5678, 100))
+    img.save(path, exif=exif.tobytes())
+    return str(path)
 
 
 def _unique_email(tag):
@@ -96,6 +121,45 @@ def test_analyze_image_real_model_inference():
         expected_hash = hashlib.sha256(f.read()).hexdigest()
     assert data["file_hash"] == expected_hash
     assert data["timeline"] is None  # timeline only applies to video
+
+
+@pytest.mark.skipif(not os.path.exists(IMAGE_CHECKPOINT), reason="image checkpoint not present on this machine")
+def test_analyze_image_extracts_real_exif_metadata(tmp_path):
+    image_path = _make_image_with_exif(tmp_path / "exif_test.jpg")
+    _, headers = _signup_and_login("exif")
+    with open(image_path, "rb") as f:
+        resp = client.post(
+            "/analyze/image", headers=headers,
+            files={"file": ("exif_test.jpg", f, "image/jpeg")},
+        )
+    assert resp.status_code == 200, resp.text
+    meta = resp.json()["file_metadata"]
+    assert meta is not None
+    assert meta["camera_make"] == "Apple"
+    assert meta["camera_model"] == "iPhone 13 Pro"
+    assert meta["lens_model"] == "iPhone back camera"
+    assert meta["software"] == "TestSoftware"
+    assert meta["datetime_original"] == "2023:05:14 10:22:31"
+    assert abs(meta["gps_latitude"] - 31.520094) < 0.001
+    assert abs(meta["gps_longitude"] - 74.365772) < 0.001
+
+
+@pytest.mark.skipif(not os.path.exists(IMAGE_CHECKPOINT), reason="image checkpoint not present on this machine")
+def test_analyze_image_with_no_exif_reports_none_not_fabricated(tmp_path):
+    """An image with no EXIF at all should report file_metadata: null, not
+    a fabricated/default value — the absence itself is the honest signal."""
+    from PIL import Image
+    plain_path = tmp_path / "no_exif.jpg"
+    Image.new("RGB", (100, 100), color=(10, 200, 10)).save(plain_path)
+
+    _, headers = _signup_and_login("noexif")
+    with open(plain_path, "rb") as f:
+        resp = client.post(
+            "/analyze/image", headers=headers,
+            files={"file": ("no_exif.jpg", f, "image/jpeg")},
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["file_metadata"] is None
 
 
 def test_analyze_image_rejects_non_image_file():
@@ -272,6 +336,25 @@ def test_download_report_returns_a_real_pdf():
     assert resp.headers["content-type"] == "application/pdf"
     assert resp.content.startswith(b"%PDF")
     assert len(resp.content) > 1000  # not an empty/broken PDF
+
+
+@pytest.mark.skipif(not os.path.exists(IMAGE_CHECKPOINT), reason="image checkpoint not present on this machine")
+def test_download_report_for_image_with_exif_includes_metadata_without_error(tmp_path):
+    """The PDF's FILE METADATA section only runs when EXIF is present —
+    make sure it doesn't crash when there's real metadata to render."""
+    image_path = _make_image_with_exif(tmp_path / "exif_test.jpg")
+    _, headers = _signup_and_login("reportexif")
+    with open(image_path, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=headers,
+            files={"file": ("exif_test.jpg", f, "image/jpeg")},
+        )
+    upload_id = analyze_resp.json()["id"]
+
+    resp = client.get(f"/my-uploads/{upload_id}/report", headers=headers)
+    assert resp.status_code == 200
+    assert resp.content.startswith(b"%PDF")
+    assert len(resp.content) > 1000
 
 
 @pytest.mark.skipif(not os.path.exists(DEEPFAKE_VIDEO), reason="sample video not present on this machine")

@@ -210,6 +210,70 @@ test('a video scan with a frame timeline renders one segment per sampled frame',
   expect(screen.getByText('3s')).toBeInTheDocument();
 });
 
+test('an image scan with EXIF data renders the real file metadata', async () => {
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 10,
+      media_type: 'image',
+      detection_type: 'ai_generated',
+      verdict: 'REAL',
+      confidence: 88.0,
+      class_scores: { fake: 12.0, real: 88.0 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+      file_metadata: {
+        camera_make: 'Apple',
+        camera_model: 'iPhone 13 Pro',
+        datetime_original: '2023:05:14 10:22:31',
+        gps_latitude: 31.520094,
+        gps_longitude: 74.365772,
+      },
+    },
+  });
+
+  render(<Dashboard onLogout={jest.fn()} />);
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('REAL', { selector: '.verdict-badge' });
+  expect(screen.getByText('Apple')).toBeInTheDocument();
+  expect(screen.getByText('iPhone 13 Pro')).toBeInTheDocument();
+  expect(screen.getByText('2023:05:14 10:22:31')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: /view on map/i })).toHaveAttribute(
+    'href',
+    'https://www.google.com/maps?q=31.520094,74.365772'
+  );
+});
+
+test('an image scan with no EXIF data shows the honest "no metadata" message', async () => {
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 11,
+      media_type: 'image',
+      detection_type: 'ai_generated',
+      verdict: 'FAKE',
+      confidence: 95.0,
+      class_scores: { fake: 95.0, real: 5.0 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+      file_metadata: null,
+    },
+  });
+
+  render(<Dashboard onLogout={jest.fn()} />);
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('FAKE', { selector: '.verdict-badge' });
+  expect(screen.getByText(/no embedded metadata found/i)).toBeInTheDocument();
+});
+
 test('a failed scan shows the real backend error, not a generic message', async () => {
   analyzeImage.mockRejectedValueOnce({
     response: { data: { detail: "This doesn't look like a valid image file. Please upload a JPG or PNG image." } },

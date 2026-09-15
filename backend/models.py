@@ -25,6 +25,7 @@ class Upload(Base):
     explanation = Column(String, nullable=True)
     file_hash = Column(String, nullable=True)
     timeline = Column(JSON, nullable=True)
+    file_metadata = Column(JSON, nullable=True)
     uploaded_at = Column(DateTime, default=datetime.utcnow)
     user_feedback = Column(String, nullable=True)
     owner = relationship("User", back_populates="uploads")

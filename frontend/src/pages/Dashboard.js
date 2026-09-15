@@ -144,6 +144,19 @@ function Dashboard({ onLogout }) {
     return 'real';
   };
 
+  const METADATA_LABELS = {
+    camera_make: 'Camera Make',
+    camera_model: 'Camera Model',
+    lens_model: 'Lens',
+    software: 'Software',
+    datetime_original: 'Captured',
+    orientation: 'Orientation',
+    image_width: 'Width (px)',
+    image_height: 'Height (px)',
+    gps_latitude: 'GPS Latitude',
+    gps_longitude: 'GPS Longitude',
+  };
+
   return (
     <div className="dashboard-wrapper">
       <div className="console-statusbar">
@@ -321,6 +334,40 @@ function Dashboard({ onLogout }) {
                           <span>{result.timeline[0].time}s</span>
                           <span>{result.timeline[result.timeline.length - 1].time}s</span>
                         </div>
+                      </div>
+                    )}
+                    {result.media_type === 'image' && (
+                      <div className="file-metadata">
+                        <div className="frame-timeline-label">File metadata</div>
+                        {result.file_metadata ? (
+                          <ul className="metadata-list">
+                            {Object.entries(METADATA_LABELS)
+                              .filter(([key]) => result.file_metadata[key] !== undefined)
+                              .map(([key, label]) => (
+                                <li key={key}>
+                                  <span className="metadata-key">{label}</span>
+                                  <span className="metadata-value">{result.file_metadata[key]}</span>
+                                </li>
+                              ))}
+                            {result.file_metadata.gps_latitude && result.file_metadata.gps_longitude && (
+                              <li>
+                                <span className="metadata-key">Location</span>
+                                <a
+                                  className="metadata-value metadata-map-link"
+                                  href={`https://www.google.com/maps?q=${result.file_metadata.gps_latitude},${result.file_metadata.gps_longitude}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
+                                  View on map
+                                </a>
+                              </li>
+                            )}
+                          </ul>
+                        ) : (
+                          <p className="metadata-empty">
+                            No embedded metadata found in this file — common for AI-generated images and photos shared through apps that strip EXIF data.
+                          </p>
+                        )}
                       </div>
                     )}
                     {result.heatmap_path && (

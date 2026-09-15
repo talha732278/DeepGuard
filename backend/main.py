@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 import hashlib, json, os, shutil, torch, torch.nn as nn
 from torchvision import transforms, models as tv_models
 from PIL import Image, UnidentifiedImageError
+from PIL.ExifTags import TAGS, GPSTAGS
 import cv2
 import numpy as np
 from pytorch_grad_cam import GradCAM
@@ -40,6 +41,10 @@ if "uploads" in _inspector.get_table_names():
     if "timeline" not in existing_cols:
         with engine.connect() as conn:
             conn.execute(text("ALTER TABLE uploads ADD COLUMN timeline JSON"))
+            conn.commit()
+    if "file_metadata" not in existing_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE uploads ADD COLUMN file_metadata JSON"))
             conn.commit()
 
 app = FastAPI()
@@ -268,6 +273,69 @@ def sha256_of_file(path):
             h.update(chunk)
     return h.hexdigest()
 
+def _dms_to_decimal_degrees(dms):
+    degrees, minutes, seconds = dms[0], dms[1], dms[2]
+    return float(degrees) + float(minutes) / 60.0 + float(seconds) / 3600.0
+
+def extract_image_metadata(path):
+    """Best-effort EXIF metadata: camera make/model, capture timestamp, GPS
+    coordinates. Most AI-generated images and photos shared through apps
+    that strip EXIF (WhatsApp, Instagram, etc.) will have none of this —
+    that absence is itself a real signal, so it's surfaced as-is (an empty
+    result) rather than hidden or faked."""
+    try:
+        img = Image.open(path)
+        exif = img.getexif()
+    except Exception:
+        return None
+    if not exif:
+        return None
+
+    ifd0 = {TAGS.get(tag_id, tag_id): value for tag_id, value in exif.items()}
+    try:
+        exif_ifd = {TAGS.get(tag_id, tag_id): value for tag_id, value in exif.get_ifd(0x8769).items()}
+    except Exception:
+        exif_ifd = {}
+    try:
+        gps_ifd = {GPSTAGS.get(tag_id, tag_id): value for tag_id, value in exif.get_ifd(0x8825).items()}
+    except Exception:
+        gps_ifd = {}
+
+    metadata = {
+        "camera_make": ifd0.get("Make"),
+        "camera_model": ifd0.get("Model"),
+        "lens_model": exif_ifd.get("LensModel"),
+        "software": ifd0.get("Software"),
+        "datetime_original": exif_ifd.get("DateTimeOriginal") or ifd0.get("DateTime"),
+        "orientation": ifd0.get("Orientation"),
+        "image_width": exif_ifd.get("ExifImageWidth"),
+        "image_height": exif_ifd.get("ExifImageHeight"),
+    }
+
+    lat, lon = gps_ifd.get("GPSLatitude"), gps_ifd.get("GPSLongitude")
+    if lat and lon:
+        latitude = _dms_to_decimal_degrees(lat)
+        if gps_ifd.get("GPSLatitudeRef") == "S":
+            latitude = -latitude
+        longitude = _dms_to_decimal_degrees(lon)
+        if gps_ifd.get("GPSLongitudeRef") == "W":
+            longitude = -longitude
+        metadata["gps_latitude"] = round(latitude, 6)
+        metadata["gps_longitude"] = round(longitude, 6)
+
+    # Only keep fields that were actually present, and make sure every
+    # value is a plain JSON-safe type (some EXIF values come back as
+    # PIL's IFDRational or similar, not raw int/float/str).
+    clean = {}
+    for key, value in metadata.items():
+        if value in (None, ""):
+            continue
+        if isinstance(value, (int, float, str)):
+            clean[key] = value
+        else:
+            clean[key] = str(value)
+    return clean or None
+
 def analyze_deepfake(frames, filename):
     """Deepfake / face-swap detection: verdict comes from the temporal GRU
     (Phase 2) over the manipulation CNN's per-frame features; the CNN's own
@@ -403,11 +471,13 @@ def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(g
     heatmap_info = generate_heatmap(image_model, pil_image, predicted_class_index, heatmap_path)
     explanation = build_explanation(verdict, heatmap_info)
     file_hash = sha256_of_file(file_path)
+    file_metadata = extract_image_metadata(file_path)
 
     record = models.Upload(user_id=current_user.id, file_path=file_path, media_type="image",
                             detection_type="ai_generated", verdict=verdict, confidence=confidence,
                             class_scores=class_scores,
-                            heatmap_path=heatmap_path, explanation=explanation, file_hash=file_hash)
+                            heatmap_path=heatmap_path, explanation=explanation, file_hash=file_hash,
+                            file_metadata=file_metadata)
     db.add(record)
     db.commit()
     db.refresh(record)

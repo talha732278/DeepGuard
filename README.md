@@ -31,6 +31,7 @@ The frontend makes you pick a category explicitly — it won't guess, and it won
 4. **Result** — verdict, confidence, a per-class probability breakdown, the heatmap, and a plain-language explanation, all saved to your account history and downloadable as a **PDF report** at any time
    - Every upload gets a **SHA-256 evidence hash**, computed from the exact bytes saved on disk — lets anyone confirm which file a given verdict belongs to
    - Video results include a **frame-by-frame timeline**: the per-frame fake-probability score plotted against its real timestamp in the source video (not just an unordered bag of sampled frames), shown on-screen and in the PDF report
+   - Images get a **real EXIF metadata readout** — camera make/model, lens, software, capture timestamp, and GPS coordinates (with a map link) when the file actually has them. Most AI-generated images and photos shared through messaging apps have none of this, and that absence is shown honestly rather than hidden
 
 ## Tech stack
 

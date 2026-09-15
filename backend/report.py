@@ -38,6 +38,20 @@ def _class_score_color(key):
     return HexColor("#b3261e")  # fake, deepfake, faceswap
 
 
+METADATA_LABELS = {
+    "camera_make": "Camera Make",
+    "camera_model": "Camera Model",
+    "lens_model": "Lens",
+    "software": "Software",
+    "datetime_original": "Captured",
+    "orientation": "Orientation",
+    "image_width": "Width (px)",
+    "image_height": "Height (px)",
+    "gps_latitude": "GPS Latitude",
+    "gps_longitude": "GPS Longitude",
+}
+
+
 def _detection_label(media_type, detection_type):
     if media_type == "image":
         return "AI-Generated Image Check"
@@ -126,6 +140,27 @@ def generate_report_pdf(upload) -> bytes:
         for line in textwrap.wrap(row, width=80):
             c.drawString(margin, y, line)
             y -= 4.2 * mm
+        y -= 6 * mm
+
+    # --- File metadata (EXIF) — images only, since that's all we extract ---
+    if upload.media_type == "image":
+        c.setFont("Courier-Bold", 9)
+        c.setFillColor(INK)
+        c.drawString(margin, y, "FILE METADATA")
+        y -= 7 * mm
+        c.setFont("Courier", 9)
+        if upload.file_metadata:
+            c.setFillColor(INK)
+            for key, label in METADATA_LABELS.items():
+                if key in upload.file_metadata:
+                    c.drawString(margin, y, f"{label.upper()}: {upload.file_metadata[key]}")
+                    y -= 4.5 * mm
+        else:
+            c.setFillColor(DIM)
+            c.drawString(margin, y, "No embedded metadata found in this file (common for AI-generated")
+            y -= 4.2 * mm
+            c.drawString(margin, y, "images and photos shared through apps that strip EXIF data).")
+            y -= 4.5 * mm
         y -= 6 * mm
 
     # --- Explanation ---
