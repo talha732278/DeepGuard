@@ -1,6 +1,6 @@
 from pydantic import BaseModel
 from datetime import datetime
-from typing import Optional, Dict
+from typing import Optional, Dict, List
 
 class UserCreate(BaseModel):
     email: str
@@ -25,6 +25,8 @@ class UploadOut(BaseModel):
     class_scores: Optional[Dict[str, float]] = None
     heatmap_path: Optional[str] = None
     explanation: Optional[str] = None
+    file_hash: Optional[str] = None
+    timeline: Optional[List[Dict]] = None
     uploaded_at: datetime
     user_feedback: Optional[str] = None
     class Config:

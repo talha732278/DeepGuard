@@ -446,6 +446,21 @@ body::before {
 
 .download-report-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
+.evidence-hash {
+  margin-top: 10px;
+  font: 500 9.5px/1.6 var(--mono);
+  color: var(--ink2);
+  word-break: break-all;
+}
+
+.evidence-hash-label {
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  margin-right: 8px;
+}
+
+.evidence-hash-value { opacity: 0.85; }
+
 .download-report-icon-btn {
   display: inline-flex;
   align-items: center;
@@ -524,6 +539,38 @@ body::before {
   color: var(--ink2);
   font-size: 0.9rem;
   line-height: 1.6;
+}
+
+.frame-timeline { margin: 16px 0; }
+
+.frame-timeline-label {
+  font: 600 10px/1 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink2);
+  margin-bottom: 8px;
+}
+
+.timeline-track {
+  display: flex;
+  gap: 2px;
+  height: 16px;
+  border: 1px solid var(--ink);
+  padding: 2px;
+  background: var(--paper);
+}
+
+.timeline-seg { flex: 1; cursor: default; }
+.timeline-seg.real { background: var(--green); }
+.timeline-seg.mid { background: var(--amber); }
+.timeline-seg.bad { background: var(--verm); }
+
+.timeline-axis {
+  display: flex;
+  justify-content: space-between;
+  font: 500 9.5px/1 var(--mono);
+  color: var(--ink2);
+  margin-top: 5px;
 }
 
 .heatmap-frame {
@@ -1097,6 +1144,23 @@ body:has(.dashboard-wrapper, .auth-wrapper, .landing-page, .transparency-page)::
   border-color: var(--c-green);
   color: var(--c-green);
 }
+
+.dashboard-wrapper .evidence-hash { color: var(--c-text-dim); }
+.dashboard-wrapper .evidence-hash-label { color: var(--c-green); }
+
+.dashboard-wrapper .frame-timeline-label { color: var(--c-text-dim); }
+.dashboard-wrapper .frame-timeline-label::before { content: "// "; color: var(--c-green); }
+
+.dashboard-wrapper .timeline-track {
+  border-color: var(--c-line-bright);
+  background: var(--c-panel2);
+}
+
+.dashboard-wrapper .timeline-seg.real { background: var(--c-green); box-shadow: 0 0 6px rgba(77, 255, 160, 0.5); }
+.dashboard-wrapper .timeline-seg.mid { background: var(--c-amber); box-shadow: 0 0 6px rgba(255, 209, 102, 0.5); }
+.dashboard-wrapper .timeline-seg.bad { background: var(--c-red); box-shadow: 0 0 6px rgba(255, 84, 104, 0.5); }
+
+.dashboard-wrapper .timeline-axis { color: var(--c-text-dim); }
 
 .dashboard-wrapper .signal-readout { border-top-color: var(--c-line); }
 .dashboard-wrapper .sig-top { color: var(--c-text-dim); }

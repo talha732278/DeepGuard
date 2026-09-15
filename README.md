@@ -29,6 +29,8 @@ The frontend makes you pick a category explicitly — it won't guess, and it won
    - A **Grad-CAM heatmap** is generated on the most relevant frame, highlighting the region that most influenced the decision
    - Below 60% confidence, the verdict is reported as **UNCERTAIN** rather than forced to REAL/FAKE — a 52%-confidence call isn't meaningfully different from a coin flip, and saying so is more honest than picking a side
 4. **Result** — verdict, confidence, a per-class probability breakdown, the heatmap, and a plain-language explanation, all saved to your account history and downloadable as a **PDF report** at any time
+   - Every upload gets a **SHA-256 evidence hash**, computed from the exact bytes saved on disk — lets anyone confirm which file a given verdict belongs to
+   - Video results include a **frame-by-frame timeline**: the per-frame fake-probability score plotted against its real timestamp in the source video (not just an unordered bag of sampled frames), shown on-screen and in the PDF report
 
 ## Tech stack
 

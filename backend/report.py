@@ -75,7 +75,11 @@ def generate_report_pdf(upload) -> bytes:
     c.drawString(margin, y, f"ANALYZED: {upload.uploaded_at.strftime('%Y-%m-%d %H:%M UTC')}")
     y -= 5 * mm
     c.drawString(margin, y, f"REPORT ID: #{upload.id}")
-    y -= 12 * mm
+    y -= 5 * mm
+    if upload.file_hash:
+        c.drawString(margin, y, f"SHA-256: {upload.file_hash}")
+        y -= 5 * mm
+    y -= 7 * mm
 
     # --- Verdict ---
     verdict_color = VERDICT_COLORS.get(upload.verdict, INK)
@@ -108,6 +112,21 @@ def generate_report_pdf(upload) -> bytes:
             c.rect(margin, y - 3 * mm, bar_width * min(pct, 100) / 100, 3 * mm, fill=1, stroke=0)
             y -= 8 * mm
         y -= 4 * mm
+
+    # --- Frame timeline (video only) ---
+    if upload.timeline:
+        c.setFont("Courier-Bold", 9)
+        c.setFillColor(INK)
+        c.drawString(margin, y, "FRAME TIMELINE")
+        y -= 7 * mm
+        c.setFont("Courier", 8)
+        c.setFillColor(INK)
+        entries = [f"{e['time']:>5.1f}s:{e['fake_pct']:>5.1f}%" for e in upload.timeline]
+        row = "   ".join(entries)
+        for line in textwrap.wrap(row, width=80):
+            c.drawString(margin, y, line)
+            y -= 4.2 * mm
+        y -= 6 * mm
 
     # --- Explanation ---
     if upload.explanation:

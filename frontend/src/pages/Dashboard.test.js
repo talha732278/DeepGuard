@@ -146,6 +146,70 @@ test('a low-confidence scan renders as UNCERTAIN rather than a forced verdict', 
   expect(screen.getByText(/Confidence 54.0%/)).toBeInTheDocument();
 });
 
+test('a successful scan displays the real SHA-256 evidence hash', async () => {
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 9,
+      media_type: 'image',
+      detection_type: 'ai_generated',
+      verdict: 'FAKE',
+      confidence: 97.5,
+      class_scores: { fake: 97.5, real: 2.5 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+      file_hash: 'a'.repeat(64),
+    },
+  });
+
+  render(<Dashboard onLogout={jest.fn()} />);
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('FAKE', { selector: '.verdict-badge' });
+  expect(screen.getByText('a'.repeat(64))).toBeInTheDocument();
+  expect(screen.getByText('SHA-256')).toBeInTheDocument();
+});
+
+test('a video scan with a frame timeline renders one segment per sampled frame', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 3,
+      media_type: 'video',
+      detection_type: 'deepfake',
+      verdict: 'DEEPFAKE',
+      confidence: 91.2,
+      class_scores: { deepfake: 91.2, faceswap: 5.0, real: 3.8 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+      timeline: [
+        { time: 0.0, fake_pct: 12.0 },
+        { time: 1.5, fake_pct: 88.0 },
+        { time: 3.0, fake_pct: 45.0 },
+      ],
+    },
+  });
+
+  render(<Dashboard onLogout={jest.fn()} />);
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  fireEvent.click(screen.getByText(/^Video$/));
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('DEEPFAKE', { selector: '.verdict-badge' });
+  expect(screen.getByText('Frame-by-frame timeline')).toBeInTheDocument();
+  expect(document.querySelectorAll('.timeline-seg')).toHaveLength(3);
+  expect(document.querySelector('.timeline-seg.real')).toBeInTheDocument();
+  expect(document.querySelector('.timeline-seg.bad')).toBeInTheDocument();
+  expect(document.querySelector('.timeline-seg.mid')).toBeInTheDocument();
+  expect(screen.getByText('0s')).toBeInTheDocument();
+  expect(screen.getByText('3s')).toBeInTheDocument();
+});
+
 test('a failed scan shows the real backend error, not a generic message', async () => {
   analyzeImage.mockRejectedValueOnce({
     response: { data: { detail: "This doesn't look like a valid image file. Please upload a JPG or PNG image." } },

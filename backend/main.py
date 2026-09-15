@@ -5,7 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import Response
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
-import json, os, shutil, torch, torch.nn as nn
+import hashlib, json, os, shutil, torch, torch.nn as nn
 from torchvision import transforms, models as tv_models
 from PIL import Image, UnidentifiedImageError
 import cv2
@@ -32,6 +32,14 @@ if "uploads" in _inspector.get_table_names():
     if "class_scores" not in existing_cols:
         with engine.connect() as conn:
             conn.execute(text("ALTER TABLE uploads ADD COLUMN class_scores JSON"))
+            conn.commit()
+    if "file_hash" not in existing_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE uploads ADD COLUMN file_hash VARCHAR"))
+            conn.commit()
+    if "timeline" not in existing_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE uploads ADD COLUMN timeline JSON"))
             conn.commit()
 
 app = FastAPI()
@@ -206,9 +214,12 @@ def predict_image(model, pil_image):
 def extract_frames_from_video(path, max_frames=10):
     """Sample up to max_frames evenly across the WHOLE video, not just its
     first few seconds — a fixed every_n_frames stride only ever covered the
-    start of longer videos."""
+    start of longer videos. Returns (PIL image, timestamp_seconds) pairs —
+    the timestamp is what lets the per-frame scores become a real timeline
+    instead of just an unordered bag of frames."""
     cap = cv2.VideoCapture(path)
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0  # sane fallback if a codec doesn't report one
     if total <= 0:
         # Frame count unavailable (some codecs/containers) — fall back to a
         # fixed stride over whatever frames we can read.
@@ -219,7 +230,7 @@ def extract_frames_from_video(path, max_frames=10):
             if not ret:
                 break
             if count % 15 == 0:
-                frames.append(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)))
+                frames.append((Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)), count / fps))
             count += 1
         cap.release()
         return frames
@@ -232,7 +243,7 @@ def extract_frames_from_video(path, max_frames=10):
         if not ret:
             break
         if idx in target_indices:
-            frames.append(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)))
+            frames.append((Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)), idx / fps))
         idx += 1
     cap.release()
     return frames
@@ -248,18 +259,30 @@ def is_valid_video_file(path):
     cap.release()
     return ret
 
+def sha256_of_file(path):
+    """Evidence-integrity hash of exactly what's stored on disk — lets a
+    report recipient confirm which exact file a given verdict belongs to."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
 def analyze_deepfake(frames, filename):
     """Deepfake / face-swap detection: verdict comes from the temporal GRU
     (Phase 2) over the manipulation CNN's per-frame features; the CNN's own
     per-frame scores are kept only to choose which frame gets the heatmap."""
     manip_scores = {c: [] for c in MANIPULATION_CLASSES}
     frame_features = []
+    timeline = []
     with torch.no_grad():
-        for f in frames:
+        for f, t in frames:
             tensor = transform(f).unsqueeze(0).to(device)
             probs = torch.softmax(manipulation_model(tensor), dim=1)[0]
             for i, c in enumerate(MANIPULATION_CLASSES):
                 manip_scores[c].append(probs[i].item())
+            real_idx = MANIPULATION_CLASSES.index("real")
+            timeline.append({"time": round(t, 1), "fake_pct": round((1 - probs[real_idx].item()) * 100, 1)})
             frame_features.append(manipulation_feature_extractor(tensor).squeeze(0))
 
     feat_seq = torch.stack(frame_features)  # [n_frames, 512]
@@ -278,7 +301,7 @@ def analyze_deepfake(frames, filename):
     class_index = MANIPULATION_CLASSES.index(manip_verdict)
 
     worst_idx = manip_scores[manip_verdict].index(max(manip_scores[manip_verdict]))
-    worst_frame = frames[worst_idx]
+    worst_frame = frames[worst_idx][0]
 
     heatmap_filename = f"heatmap_{filename}.jpg"
     heatmap_path = os.path.join(UPLOAD_DIR, heatmap_filename)
@@ -291,17 +314,20 @@ def analyze_deepfake(frames, filename):
         "heatmap_path": heatmap_path,
         "explanation": explanation,
         "class_scores": {c: round(manip_avg[c] * 100, 2) for c in MANIPULATION_CLASSES},
+        "timeline": timeline,
     }
 
 def analyze_ai_generated_video(frames, filename):
     """AI-generated (synthetic) video detection — is this footage real,
     camera-captured video, or produced by a generative model?"""
     synth_scores = []
+    timeline = []
     with torch.no_grad():
-        for f in frames:
+        for f, t in frames:
             tensor = transform(f).unsqueeze(0).to(device)
             probs = torch.softmax(synthetic_model(tensor), dim=1)[0]
             synth_scores.append(probs[0].item())
+            timeline.append({"time": round(t, 1), "fake_pct": round(probs[0].item() * 100, 1)})
     synth_avg = float(np.median(synth_scores))
     is_synthetic = synth_avg > 0.5
     raw_verdict = "AI-GENERATED" if is_synthetic else "REAL"
@@ -310,7 +336,7 @@ def analyze_ai_generated_video(frames, filename):
     class_index = 0  # "fake"/synthetic class index in this 2-class model
 
     worst_idx = synth_scores.index(max(synth_scores))
-    worst_frame = frames[worst_idx]
+    worst_frame = frames[worst_idx][0]
 
     heatmap_filename = f"heatmap_{filename}.jpg"
     heatmap_path = os.path.join(UPLOAD_DIR, heatmap_filename)
@@ -326,6 +352,7 @@ def analyze_ai_generated_video(frames, filename):
             "ai_generated": round(synth_avg * 100, 2),
             "real": round((1 - synth_avg) * 100, 2),
         },
+        "timeline": timeline,
     }
 
 @app.post("/signup", response_model=schemas.UserOut)
@@ -375,11 +402,12 @@ def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(g
     heatmap_path = os.path.join(UPLOAD_DIR, heatmap_filename)
     heatmap_info = generate_heatmap(image_model, pil_image, predicted_class_index, heatmap_path)
     explanation = build_explanation(verdict, heatmap_info)
+    file_hash = sha256_of_file(file_path)
 
     record = models.Upload(user_id=current_user.id, file_path=file_path, media_type="image",
                             detection_type="ai_generated", verdict=verdict, confidence=confidence,
                             class_scores=class_scores,
-                            heatmap_path=heatmap_path, explanation=explanation)
+                            heatmap_path=heatmap_path, explanation=explanation, file_hash=file_hash)
     db.add(record)
     db.commit()
     db.refresh(record)
@@ -424,12 +452,15 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
     else:
         results = analyze_ai_generated_video(frames, file.filename)
 
+    file_hash = sha256_of_file(file_path)
+
     record = models.Upload(
         user_id=current_user.id, file_path=file_path, media_type="video",
         detection_type=detection_type,
         verdict=results["verdict"], confidence=results["confidence"],
         class_scores=results["class_scores"],
         heatmap_path=results["heatmap_path"], explanation=results["explanation"],
+        file_hash=file_hash, timeline=results.get("timeline"),
     )
     db.add(record)
     db.commit()

@@ -4,6 +4,7 @@ are integration tests that prove the backend actually runs real ResNet18 /
 GRU inference end-to-end, not a stub. They use an isolated test database and
 upload directory (see conftest.py), so they never touch real user data.
 """
+import hashlib
 import os
 
 import pytest
@@ -91,6 +92,10 @@ def test_analyze_image_real_model_inference():
     assert abs(sum(data["class_scores"].values()) - 100) < 0.5
     assert data["heatmap_path"]
     assert data["explanation"]
+    with open(SAMPLE_IMAGE, "rb") as f:
+        expected_hash = hashlib.sha256(f.read()).hexdigest()
+    assert data["file_hash"] == expected_hash
+    assert data["timeline"] is None  # timeline only applies to video
 
 
 def test_analyze_image_rejects_non_image_file():
@@ -120,6 +125,17 @@ def test_analyze_video_deepfake_real_model_inference():
     assert data["detection_type"] == "deepfake"
     assert set(data["class_scores"].keys()) == {"deepfake", "faceswap", "real"}
     assert abs(sum(data["class_scores"].values()) - 100) < 0.5
+    with open(DEEPFAKE_VIDEO, "rb") as f:
+        expected_hash = hashlib.sha256(f.read()).hexdigest()
+    assert data["file_hash"] == expected_hash
+    assert isinstance(data["timeline"], list) and len(data["timeline"]) > 0
+    for entry in data["timeline"]:
+        assert set(entry.keys()) == {"time", "fake_pct"}
+        assert entry["time"] >= 0
+        assert 0 <= entry["fake_pct"] <= 100
+    # timestamps should be non-decreasing across the sampled frames
+    times = [e["time"] for e in data["timeline"]]
+    assert times == sorted(times)
 
 
 @pytest.mark.skipif(not os.path.exists(REAL_VIDEO), reason="sample video not present on this machine")
@@ -151,6 +167,7 @@ def test_analyze_video_ai_generated_real_model_inference():
     assert data["verdict"] in ("AI-GENERATED", "REAL")
     assert data["detection_type"] == "ai_generated"
     assert set(data["class_scores"].keys()) == {"ai_generated", "real"}
+    assert isinstance(data["timeline"], list) and len(data["timeline"]) > 0
 
 
 def test_analyze_video_rejects_invalid_detection_type():
@@ -255,6 +272,25 @@ def test_download_report_returns_a_real_pdf():
     assert resp.headers["content-type"] == "application/pdf"
     assert resp.content.startswith(b"%PDF")
     assert len(resp.content) > 1000  # not an empty/broken PDF
+
+
+@pytest.mark.skipif(not os.path.exists(DEEPFAKE_VIDEO), reason="sample video not present on this machine")
+def test_download_report_for_video_includes_timeline_without_error():
+    """The PDF generator has a frame-timeline section that only videos hit —
+    make sure it doesn't crash when timeline data is actually present."""
+    _, headers = _signup_and_login("reportvid")
+    with open(DEEPFAKE_VIDEO, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/video", headers=headers,
+            files={"file": ("004_982.mp4", f, "video/mp4")},
+            data={"detection_type": "deepfake"},
+        )
+    upload_id = analyze_resp.json()["id"]
+
+    resp = client.get(f"/my-uploads/{upload_id}/report", headers=headers)
+    assert resp.status_code == 200
+    assert resp.content.startswith(b"%PDF")
+    assert len(resp.content) > 1000
 
 
 def test_download_report_requires_auth():

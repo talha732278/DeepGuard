@@ -138,6 +138,12 @@ function Dashboard({ onLogout }) {
 
   const sigLabel = (key) => key.replace('_', '-').toUpperCase();
 
+  const timelineBucket = (pct) => {
+    if (pct >= 60) return 'bad';
+    if (pct >= 30) return 'mid';
+    return 'real';
+  };
+
   return (
     <div className="dashboard-wrapper">
       <div className="console-statusbar">
@@ -266,6 +272,12 @@ function Dashboard({ onLogout }) {
                     <FileDown size={13} style={{ verticalAlign: -2, marginRight: 6 }} />
                     {downloadingId === result.id ? 'Preparing…' : 'Download Report (PDF)'}
                   </button>
+                  {result.file_hash && (
+                    <div className="evidence-hash">
+                      <span className="evidence-hash-label">SHA-256</span>
+                      <span className="evidence-hash-value">{result.file_hash}</span>
+                    </div>
+                  )}
                 </div>
 
                 {result.class_scores && (
@@ -293,6 +305,24 @@ function Dashboard({ onLogout }) {
                   <div className="report-detail">
                     <h3>Detection Report</h3>
                     <p>{result.explanation}</p>
+                    {result.timeline && result.timeline.length > 0 && (
+                      <div className="frame-timeline">
+                        <div className="frame-timeline-label">Frame-by-frame timeline</div>
+                        <div className="timeline-track">
+                          {result.timeline.map((entry, i) => (
+                            <div
+                              key={i}
+                              className={`timeline-seg ${timelineBucket(entry.fake_pct)}`}
+                              title={`${entry.time}s — ${entry.fake_pct}% fake signal`}
+                            />
+                          ))}
+                        </div>
+                        <div className="timeline-axis">
+                          <span>{result.timeline[0].time}s</span>
+                          <span>{result.timeline[result.timeline.length - 1].time}s</span>
+                        </div>
+                      </div>
+                    )}
                     {result.heatmap_path && (
                       <>
                         <div className="heatmap-frame">
