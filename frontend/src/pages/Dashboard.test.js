@@ -414,6 +414,70 @@ test('a video scan with no readable technical metadata shows the honest video-sp
   expect(screen.getByText(/no technical metadata could be read/i)).toBeInTheDocument();
 });
 
+test('an image with a present but untrusted C2PA manifest shows it honestly, not as verified', async () => {
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 17,
+      media_type: 'image',
+      detection_type: 'ai_generated',
+      verdict: 'FAKE',
+      confidence: 88.0,
+      class_scores: { fake: 88.0, real: 12.0 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+      provenance: {
+        present: true,
+        validated: false,
+        validation_state: 'Invalid',
+        claim_generator: 'SomeAITool/2.0',
+        signer: 'Some Signer',
+        digital_source_type: 'http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia',
+      },
+    },
+  });
+
+  renderDashboard();
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('FAKE', { selector: '.verdict-badge' });
+  expect(screen.getByText('SomeAITool/2.0')).toBeInTheDocument();
+  expect(screen.getByText('Some Signer')).toBeInTheDocument();
+  const status = screen.getByText(/present, not verified \(invalid\)/i);
+  expect(status).toBeInTheDocument();
+  expect(status).toHaveClass('untrusted');
+  expect(status).not.toHaveClass('trusted');
+});
+
+test('an image with no C2PA manifest shows the honest absence message', async () => {
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 18,
+      media_type: 'image',
+      detection_type: 'ai_generated',
+      verdict: 'REAL',
+      confidence: 92.0,
+      class_scores: { fake: 8.0, real: 92.0 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+      provenance: null,
+    },
+  });
+
+  renderDashboard();
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('REAL', { selector: '.verdict-badge' });
+  expect(screen.getByText(/no content credentials \(c2pa\) found/i)).toBeInTheDocument();
+});
+
 test('a failed scan shows the real backend error, not a generic message', async () => {
   analyzeImage.mockRejectedValueOnce({
     response: { data: { detail: "This doesn't look like a valid image file. Please upload a JPG or PNG image." } },

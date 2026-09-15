@@ -16,7 +16,7 @@ import models
 from database import SessionLocal
 from main import (
     app, apply_uncertainty, UNCERTAIN_THRESHOLD, compute_review_status, verdict_options_for,
-    extract_video_metadata, extract_video_creation_metadata,
+    extract_video_metadata, extract_video_creation_metadata, extract_c2pa_provenance,
 )
 from report import _timeline_label, _format_timestamp, _build_timeline_segments, _format_timeline_summary
 
@@ -60,6 +60,114 @@ def _make_image_with_exif(path):
     gps_ifd[4] = (IFDRational(74, 1), IFDRational(21, 1), IFDRational(5678, 100))
     img.save(path, exif=exif.tobytes())
     return str(path)
+
+
+_test_c2pa_signer = None
+
+
+def _get_test_c2pa_signer():
+    """Builds a real (self-signed, so genuinely untrusted — not a bug)
+    2-tier certificate chain and C2PA signer, cached for the whole test
+    session. Used to prove the C2PA read path against an actually signed
+    asset rather than a mock. The certificate profile here (SKI/AKI on
+    both certs, EKU emailProtection on the leaf, proper KeyUsage split
+    between the CA and leaf) is exactly what c2pa-rs's signer requires —
+    several simpler profiles were rejected with "the certificate is
+    invalid" during development."""
+    global _test_c2pa_signer
+    if _test_c2pa_signer is not None:
+        return _test_c2pa_signer
+
+    import c2pa
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+
+    root_key = ec.generate_private_key(ec.SECP256R1())
+    root_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "DeepGuard Test Root CA")])
+    root_ski = x509.SubjectKeyIdentifier.from_public_key(root_key.public_key())
+    root_cert = (
+        x509.CertificateBuilder()
+        .subject_name(root_name).issuer_name(root_name)
+        .public_key(root_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=3650))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=1), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=False, key_encipherment=False, key_cert_sign=True, crl_sign=True,
+                content_commitment=False, data_encipherment=False, key_agreement=False,
+                encipher_only=False, decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(root_ski, critical=False)
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(root_ski), critical=False)
+        .sign(root_key, hashes.SHA256())
+    )
+
+    leaf_key = ec.generate_private_key(ec.SECP256R1())
+    leaf_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "DeepGuard Test Signer")])
+    leaf_cert = (
+        x509.CertificateBuilder()
+        .subject_name(leaf_name).issuer_name(root_name)
+        .public_key(leaf_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=3650))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True, key_encipherment=False, key_cert_sign=False, crl_sign=False,
+                content_commitment=True, data_encipherment=False, key_agreement=False,
+                encipher_only=False, decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.EMAIL_PROTECTION]), critical=False)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(leaf_key.public_key()), critical=False)
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(root_ski), critical=False)
+        .sign(root_key, hashes.SHA256())
+    )
+
+    cert_chain_pem = (
+        leaf_cert.public_bytes(serialization.Encoding.PEM).decode()
+        + root_cert.public_bytes(serialization.Encoding.PEM).decode()
+    )
+    key_pem = leaf_key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    ).decode()
+
+    signer_info = c2pa.C2paSignerInfo(
+        alg=c2pa.C2paSigningAlg.ES256,
+        sign_cert=cert_chain_pem.encode(),
+        private_key=key_pem.encode(),
+        ta_url=None,
+    )
+    _test_c2pa_signer = c2pa.Signer.from_info(signer_info)
+    return _test_c2pa_signer
+
+
+def _sign_with_test_c2pa_manifest(src_path, dst_path, mime_type, digital_source_type=None):
+    """Signs a real copy of src_path with a genuine C2PA manifest (real
+    signature, real embedded JUMBF box) using the self-signed test signer
+    above — not a mock of the reader's output."""
+    import c2pa
+
+    signer = _get_test_c2pa_signer()
+    manifest = {"claim_generator_info": [{"name": "DeepGuardTestSuite", "version": "1.0"}]}
+    if digital_source_type:
+        manifest["assertions"] = [
+            {"label": "c2pa.actions", "data": {"actions": [{"action": "c2pa.created", "digitalSourceType": digital_source_type}]}}
+        ]
+    builder = c2pa.Builder(manifest)
+    with open(src_path, "rb") as source_file, open(dst_path, "wb") as dest_file:
+        builder.sign(signer, mime_type, source_file, dest_file)
 
 
 def _unique_email(tag):
@@ -477,6 +585,97 @@ def test_analyze_video_includes_a_real_creation_date_when_present(tmp_path):
     # codec/fps/resolution should still be present alongside it
     assert "codec" in data["file_metadata"]
     assert "resolution" in data["file_metadata"]
+
+
+# ---------- C2PA content provenance ----------
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_extract_c2pa_provenance_returns_none_for_an_unsigned_real_image():
+    """Real-world images overwhelmingly have no C2PA manifest at all —
+    that absence must be reported as None, not fabricated or an error."""
+    assert extract_c2pa_provenance(SAMPLE_IMAGE) is None
+
+
+@pytest.mark.skipif(not os.path.exists(DEEPFAKE_VIDEO), reason="sample video not present on this machine")
+def test_extract_c2pa_provenance_returns_none_for_an_unsigned_real_video():
+    assert extract_c2pa_provenance(DEEPFAKE_VIDEO) is None
+
+
+def test_extract_c2pa_provenance_returns_none_for_unreadable_file(tmp_path):
+    bogus = tmp_path / "not_a_real_file.jpg"
+    bogus.write_bytes(b"this is definitely not an image or video")
+    assert extract_c2pa_provenance(str(bogus)) is None
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_extract_c2pa_provenance_reads_a_real_signed_manifest(tmp_path):
+    """Signs a real copy of a real image with a genuine (self-signed, so
+    correctly reported as unverified) C2PA manifest, then verifies the
+    extraction reads it back accurately — not a mock of the SDK."""
+    signed_path = tmp_path / "signed.jpg"
+    _sign_with_test_c2pa_manifest(
+        SAMPLE_IMAGE, str(signed_path), "image/jpeg",
+        digital_source_type="http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia",
+    )
+
+    provenance = extract_c2pa_provenance(str(signed_path))
+    assert provenance is not None
+    assert provenance["present"] is True
+    assert provenance["claim_generator"] == "DeepGuardTestSuite"
+    assert provenance["signer"] == "DeepGuard Test Signer"
+    assert provenance["digital_source_type"] == "http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"
+    # A self-signed test cert is genuinely NOT from a trusted authority —
+    # this must be reported honestly, never upgraded to look verified.
+    assert provenance["validated"] is False
+    assert provenance["validation_state"] != "Trusted"
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_analyze_image_includes_real_c2pa_provenance_when_present(tmp_path):
+    signed_path = tmp_path / "signed.jpg"
+    _sign_with_test_c2pa_manifest(SAMPLE_IMAGE, str(signed_path), "image/jpeg")
+
+    _, headers = _signup_and_login("c2paimg")
+    with open(signed_path, "rb") as f:
+        resp = client.post(
+            "/analyze/image", headers=headers,
+            files={"file": ("signed.jpg", f, "image/jpeg")},
+        )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["provenance"]["present"] is True
+    assert data["provenance"]["claim_generator"] == "DeepGuardTestSuite"
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_analyze_image_provenance_is_none_when_unsigned():
+    _, headers = _signup_and_login("c2paunsigned")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        resp = client.post(
+            "/analyze/image", headers=headers,
+            files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["provenance"] is None
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_download_report_for_signed_image_includes_provenance_without_error(tmp_path):
+    signed_path = tmp_path / "signed.jpg"
+    _sign_with_test_c2pa_manifest(SAMPLE_IMAGE, str(signed_path), "image/jpeg")
+
+    _, headers = _signup_and_login("c2pareport")
+    with open(signed_path, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=headers,
+            files={"file": ("signed.jpg", f, "image/jpeg")},
+        )
+    upload_id = analyze_resp.json()["id"]
+
+    resp = client.get(f"/my-uploads/{upload_id}/report", headers=headers)
+    assert resp.status_code == 200
+    assert resp.content.startswith(b"%PDF")
+    assert len(resp.content) > 1000
 
 
 def test_download_report_for_video_includes_timeline_without_error():

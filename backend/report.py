@@ -223,6 +223,36 @@ def generate_report_pdf(upload) -> bytes:
         y -= 4.5 * mm
     y -= 6 * mm
 
+    # --- Content provenance (C2PA / Content Credentials) ---
+    c.setFont("Courier-Bold", 9)
+    c.setFillColor(INK)
+    c.drawString(margin, y, "CONTENT PROVENANCE (C2PA)")
+    y -= 7 * mm
+    c.setFont("Courier", 9)
+    if upload.provenance:
+        p = upload.provenance
+        c.setFillColor(INK)
+        if p.get("claim_generator"):
+            c.drawString(margin, y, f"CREATED WITH: {p['claim_generator']}")
+            y -= 4.5 * mm
+        if p.get("signer"):
+            c.drawString(margin, y, f"SIGNED BY: {p['signer']}")
+            y -= 4.5 * mm
+        if p.get("digital_source_type"):
+            c.drawString(margin, y, f"DECLARED SOURCE: {p['digital_source_type']}")
+            y -= 4.5 * mm
+        c.setFillColor(VERDICT_COLORS["REAL"] if p.get("validated") else HexColor("#a06a00"))
+        status = "VERIFIED (trusted signer)" if p.get("validated") else f"PRESENT BUT NOT VERIFIED ({p.get('validation_state', 'unknown')})"
+        c.drawString(margin, y, f"STATUS: {status}")
+        y -= 4.5 * mm
+    else:
+        c.setFillColor(DIM)
+        c.drawString(margin, y, "No Content Credentials (C2PA) found in this file — most images and")
+        y -= 4.2 * mm
+        c.drawString(margin, y, "videos today don't carry one; adoption is still early.")
+        y -= 4.5 * mm
+    y -= 6 * mm
+
     # --- Explanation ---
     if upload.explanation:
         c.setFont("Courier-Bold", 9)

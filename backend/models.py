@@ -26,6 +26,7 @@ class Upload(Base):
     file_hash = Column(String, nullable=True)
     timeline = Column(JSON, nullable=True)
     file_metadata = Column(JSON, nullable=True)
+    provenance = Column(JSON, nullable=True)
     uploaded_at = Column(DateTime, default=datetime.utcnow)
     user_feedback = Column(String, nullable=True)
     review_status = Column(String, default="auto_approved")

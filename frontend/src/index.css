@@ -695,6 +695,10 @@ body::before {
 
 .metadata-map-link { color: var(--verm); text-decoration: underline; }
 
+.provenance-block { margin: 16px 0; }
+.provenance-status.trusted { color: var(--green); font-weight: 700; }
+.provenance-status.untrusted { color: var(--amber); font-weight: 700; }
+
 .metadata-empty {
   font: 500 10.5px/1.6 var(--mono);
   color: var(--ink2);
@@ -1328,6 +1332,8 @@ body:has(.dashboard-wrapper, .auth-wrapper, .landing-page, .transparency-page)::
 .dashboard-wrapper .metadata-value { color: var(--c-text); }
 .dashboard-wrapper .metadata-map-link { color: var(--c-green); }
 .dashboard-wrapper .metadata-empty { color: var(--c-text-dim); }
+.dashboard-wrapper .provenance-status.trusted { color: var(--c-green); text-shadow: 0 0 8px rgba(77, 255, 160, 0.4); }
+.dashboard-wrapper .provenance-status.untrusted { color: var(--c-amber); text-shadow: 0 0 8px rgba(255, 209, 102, 0.4); }
 
 .dashboard-wrapper .signal-readout { border-top-color: var(--c-line); }
 .dashboard-wrapper .sig-top { color: var(--c-text-dim); }

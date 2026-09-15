@@ -466,6 +466,43 @@ function Dashboard({ onLogout }) {
                         </p>
                       )}
                     </div>
+                    <div className="provenance-block">
+                      <div className="frame-timeline-label">Content provenance (C2PA)</div>
+                      {result.provenance ? (
+                        <ul className="metadata-list">
+                          {result.provenance.claim_generator && (
+                            <li>
+                              <span className="metadata-key">Created With</span>
+                              <span className="metadata-value">{result.provenance.claim_generator}</span>
+                            </li>
+                          )}
+                          {result.provenance.signer && (
+                            <li>
+                              <span className="metadata-key">Signed By</span>
+                              <span className="metadata-value">{result.provenance.signer}</span>
+                            </li>
+                          )}
+                          {result.provenance.digital_source_type && (
+                            <li>
+                              <span className="metadata-key">Declared Source</span>
+                              <span className="metadata-value">{result.provenance.digital_source_type}</span>
+                            </li>
+                          )}
+                          <li>
+                            <span className="metadata-key">Status</span>
+                            <span className={`metadata-value provenance-status ${result.provenance.validated ? 'trusted' : 'untrusted'}`}>
+                              {result.provenance.validated
+                                ? 'Verified (trusted signer)'
+                                : `Present, not verified (${result.provenance.validation_state})`}
+                            </span>
+                          </li>
+                        </ul>
+                      ) : (
+                        <p className="metadata-empty">
+                          No Content Credentials (C2PA) found in this file — most images and videos today don't carry one; adoption is still early.
+                        </p>
+                      )}
+                    </div>
                     {result.heatmap_path && (
                       <>
                         <div className="heatmap-frame">

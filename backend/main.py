@@ -13,6 +13,7 @@ from PIL.ExifTags import TAGS, GPSTAGS
 import cv2
 from hachoir.parser import createParser
 from hachoir.metadata import extractMetadata
+import c2pa
 import numpy as np
 from pytorch_grad_cam import GradCAM
 from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
@@ -69,6 +70,10 @@ if "uploads" in _inspector.get_table_names():
     if "confirmed_at" not in existing_cols:
         with engine.connect() as conn:
             conn.execute(text("ALTER TABLE uploads ADD COLUMN confirmed_at DATETIME"))
+            conn.commit()
+    if "provenance" not in existing_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE uploads ADD COLUMN provenance JSON"))
             conn.commit()
 
 app = FastAPI()
@@ -370,6 +375,54 @@ def extract_video_creation_metadata(path):
             result["software"] = str(item.values[0].value)
     return result or None
 
+def extract_c2pa_provenance(path):
+    """C2PA Content Credentials — a cryptographically signed provenance
+    manifest some tools (Adobe Firefly, some AI generators, some cameras)
+    embed directly in a file, declaring who/what created or edited it.
+    Fundamentally different from EXIF/container metadata: it's a *signed
+    claim*, so both its presence and whether the signature actually
+    validates against a trusted authority matter — both are reported,
+    never just one. Uses the official c2pa-python bindings.
+
+    Most files today have no C2PA data at all (adoption is still low) —
+    that absence is real and reported as None, not an error. And a
+    present-but-untrusted manifest (e.g. a self-signed test signature) is
+    reported honestly as such, never upgraded to look verified."""
+    try:
+        reader = c2pa.Reader.try_create(path)
+    except Exception:
+        return None
+    if reader is None:
+        return None
+
+    try:
+        active = reader.get_active_manifest()
+        validation_state = reader.get_validation_state()
+    except Exception:
+        return None
+    if not active:
+        return None
+
+    generators = active.get("claim_generator_info") or []
+    claim_generator = generators[0].get("name") if generators else None
+    signature_info = active.get("signature_info") or {}
+
+    digital_source_type = None
+    for assertion in active.get("assertions", []):
+        for action in (assertion.get("data") or {}).get("actions", []):
+            if action.get("digitalSourceType"):
+                digital_source_type = action["digitalSourceType"]
+                break
+
+    return {
+        "present": True,
+        "validated": validation_state == "Trusted",
+        "validation_state": validation_state,
+        "claim_generator": claim_generator,
+        "signer": signature_info.get("common_name"),
+        "digital_source_type": digital_source_type,
+    }
+
 def sha256_of_file(path):
     """Evidence-integrity hash of exactly what's stored on disk — lets a
     report recipient confirm which exact file a given verdict belongs to."""
@@ -578,13 +631,14 @@ def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(g
     explanation = build_explanation(verdict, heatmap_info)
     file_hash = sha256_of_file(file_path)
     file_metadata = extract_image_metadata(file_path)
+    provenance = extract_c2pa_provenance(file_path)
     review_status = compute_review_status(verdict)
 
     record = models.Upload(user_id=current_user.id, file_path=file_path, media_type="image",
                             detection_type="ai_generated", verdict=verdict, confidence=confidence,
                             class_scores=class_scores,
                             heatmap_path=heatmap_path, explanation=explanation, file_hash=file_hash,
-                            file_metadata=file_metadata, review_status=review_status)
+                            file_metadata=file_metadata, provenance=provenance, review_status=review_status)
     db.add(record)
     db.commit()
     db.refresh(record)
@@ -634,6 +688,7 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
     creation_metadata = extract_video_creation_metadata(file_path)
     if creation_metadata:
         video_metadata = {**(video_metadata or {}), **creation_metadata}
+    provenance = extract_c2pa_provenance(file_path)
     review_status = compute_review_status(results["verdict"])
 
     record = models.Upload(
@@ -643,7 +698,7 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
         class_scores=results["class_scores"],
         heatmap_path=results["heatmap_path"], explanation=results["explanation"],
         file_hash=file_hash, timeline=results.get("timeline"), review_status=review_status,
-        file_metadata=video_metadata,
+        file_metadata=video_metadata, provenance=provenance,
     )
     db.add(record)
     db.commit()

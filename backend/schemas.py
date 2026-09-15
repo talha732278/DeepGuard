@@ -28,6 +28,7 @@ class UploadOut(BaseModel):
     file_hash: Optional[str] = None
     timeline: Optional[List[Dict]] = None
     file_metadata: Optional[Dict] = None
+    provenance: Optional[Dict] = None
     uploaded_at: datetime
     user_feedback: Optional[str] = None
     review_status: Optional[str] = None

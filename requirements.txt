@@ -24,6 +24,7 @@ python-multipart==0.0.32
 python-dotenv==1.2.3
 reportlab==5.0.1
 hachoir==3.4.0
+c2pa-python==0.37.10
 
 # Dataset acquisition scripts (download_deepaction.py, load_data.py, etc.)
 datasets==5.0.1
