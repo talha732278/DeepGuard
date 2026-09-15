@@ -212,6 +212,9 @@ function Dashboard({ onLogout }) {
     image_height: 'Height (px)',
     gps_latitude: 'GPS Latitude',
     gps_longitude: 'GPS Longitude',
+    codec: 'Codec',
+    fps: 'Frame Rate (FPS)',
+    resolution: 'Resolution',
   };
 
   return (
@@ -428,40 +431,40 @@ function Dashboard({ onLogout }) {
                         </div>
                       </div>
                     )}
-                    {result.media_type === 'image' && (
-                      <div className="file-metadata">
-                        <div className="frame-timeline-label">File metadata</div>
-                        {result.file_metadata ? (
-                          <ul className="metadata-list">
-                            {Object.entries(METADATA_LABELS)
-                              .filter(([key]) => result.file_metadata[key] !== undefined)
-                              .map(([key, label]) => (
-                                <li key={key}>
-                                  <span className="metadata-key">{label}</span>
-                                  <span className="metadata-value">{result.file_metadata[key]}</span>
-                                </li>
-                              ))}
-                            {result.file_metadata.gps_latitude && result.file_metadata.gps_longitude && (
-                              <li>
-                                <span className="metadata-key">Location</span>
-                                <a
-                                  className="metadata-value metadata-map-link"
-                                  href={`https://www.google.com/maps?q=${result.file_metadata.gps_latitude},${result.file_metadata.gps_longitude}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                >
-                                  View on map
-                                </a>
+                    <div className="file-metadata">
+                      <div className="frame-timeline-label">File metadata</div>
+                      {result.file_metadata ? (
+                        <ul className="metadata-list">
+                          {Object.entries(METADATA_LABELS)
+                            .filter(([key]) => result.file_metadata[key] !== undefined)
+                            .map(([key, label]) => (
+                              <li key={key}>
+                                <span className="metadata-key">{label}</span>
+                                <span className="metadata-value">{result.file_metadata[key]}</span>
                               </li>
-                            )}
-                          </ul>
-                        ) : (
-                          <p className="metadata-empty">
-                            No embedded metadata found in this file — common for AI-generated images and photos shared through apps that strip EXIF data.
-                          </p>
-                        )}
-                      </div>
-                    )}
+                            ))}
+                          {result.file_metadata.gps_latitude && result.file_metadata.gps_longitude && (
+                            <li>
+                              <span className="metadata-key">Location</span>
+                              <a
+                                className="metadata-value metadata-map-link"
+                                href={`https://www.google.com/maps?q=${result.file_metadata.gps_latitude},${result.file_metadata.gps_longitude}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                View on map
+                              </a>
+                            </li>
+                          )}
+                        </ul>
+                      ) : (
+                        <p className="metadata-empty">
+                          {result.media_type === 'image'
+                            ? 'No embedded metadata found in this file — common for AI-generated images and photos shared through apps that strip EXIF data.'
+                            : 'No technical metadata could be read from this file.'}
+                        </p>
+                      )}
+                    </div>
                     {result.heatmap_path && (
                       <>
                         <div className="heatmap-frame">

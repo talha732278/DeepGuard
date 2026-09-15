@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 import models
 from database import SessionLocal
-from main import app, apply_uncertainty, UNCERTAIN_THRESHOLD, compute_review_status, verdict_options_for
+from main import app, apply_uncertainty, UNCERTAIN_THRESHOLD, compute_review_status, verdict_options_for, extract_video_metadata
 from report import _timeline_label, _format_timestamp, _build_timeline_segments, _format_timeline_summary
 
 client = TestClient(app)
@@ -221,6 +221,15 @@ def test_analyze_video_deepfake_real_model_inference():
     # timestamps should be non-decreasing across the sampled frames
     times = [e["time"] for e in data["timeline"]]
     assert times == sorted(times)
+    # real technical metadata (codec/fps/resolution), not fabricated
+    assert data["file_metadata"] is not None
+    assert "fps" in data["file_metadata"] and data["file_metadata"]["fps"] > 0
+    assert "resolution" in data["file_metadata"]
+    import cv2 as _cv2
+    cap = _cv2.VideoCapture(DEEPFAKE_VIDEO)
+    expected_w, expected_h = int(cap.get(_cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(_cv2.CAP_PROP_FRAME_HEIGHT))
+    cap.release()
+    assert data["file_metadata"]["resolution"] == f"{expected_w}x{expected_h}"
 
 
 @pytest.mark.skipif(not os.path.exists(REAL_VIDEO), reason="sample video not present on this machine")
@@ -379,6 +388,26 @@ def test_download_report_for_image_with_exif_includes_metadata_without_error(tmp
 
 
 @pytest.mark.skipif(not os.path.exists(DEEPFAKE_VIDEO), reason="sample video not present on this machine")
+@pytest.mark.skipif(not os.path.exists(DEEPFAKE_VIDEO), reason="sample video not present on this machine")
+def test_extract_video_metadata_returns_real_codec_fps_resolution():
+    metadata = extract_video_metadata(DEEPFAKE_VIDEO)
+    assert metadata is not None
+    assert "codec" in metadata
+    assert isinstance(metadata["codec"], str) and len(metadata["codec"]) > 0
+    assert metadata["fps"] > 0
+    assert "x" in metadata["resolution"]
+    w, h = metadata["resolution"].split("x")
+    assert int(w) > 0 and int(h) > 0
+
+
+def test_extract_video_metadata_returns_none_for_unreadable_file(tmp_path):
+    """A file that isn't actually a readable video should report
+    file_metadata: None, not fabricated zeros or an exception."""
+    bogus = tmp_path / "not_a_video.mp4"
+    bogus.write_bytes(b"this is definitely not a video")
+    assert extract_video_metadata(str(bogus)) is None
+
+
 def test_download_report_for_video_includes_timeline_without_error():
     """The PDF generator has a frame-timeline section that only videos hit —
     make sure it doesn't crash when timeline data is actually present."""

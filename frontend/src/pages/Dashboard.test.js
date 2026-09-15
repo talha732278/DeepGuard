@@ -330,6 +330,62 @@ test('an image scan with no EXIF data shows the honest "no metadata" message', a
   expect(screen.getByText(/no embedded metadata found/i)).toBeInTheDocument();
 });
 
+test('a video scan renders real codec/FPS/resolution technical metadata', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 14,
+      media_type: 'video',
+      detection_type: 'deepfake',
+      verdict: 'FACESWAP',
+      confidence: 77.1,
+      class_scores: { faceswap: 77.1, real: 21.2, deepfake: 1.7 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+      file_metadata: { codec: 'avc1', fps: 25.0, resolution: '1280x720' },
+    },
+  });
+
+  renderDashboard();
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  fireEvent.click(screen.getByText(/^Video$/));
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('FACESWAP', { selector: '.verdict-badge' });
+  expect(screen.getByText('avc1')).toBeInTheDocument();
+  expect(screen.getByText('25')).toBeInTheDocument();
+  expect(screen.getByText('1280x720')).toBeInTheDocument();
+});
+
+test('a video scan with no readable technical metadata shows the honest video-specific message', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 15,
+      media_type: 'video',
+      detection_type: 'deepfake',
+      verdict: 'REAL',
+      confidence: 90.0,
+      class_scores: { faceswap: 2.0, real: 90.0, deepfake: 8.0 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+      file_metadata: null,
+    },
+  });
+
+  renderDashboard();
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  fireEvent.click(screen.getByText(/^Video$/));
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('REAL', { selector: '.verdict-badge' });
+  expect(screen.getByText(/no technical metadata could be read/i)).toBeInTheDocument();
+});
+
 test('a failed scan shows the real backend error, not a generic message', async () => {
   analyzeImage.mockRejectedValueOnce({
     response: { data: { detail: "This doesn't look like a valid image file. Please upload a JPG or PNG image." } },

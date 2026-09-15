@@ -305,6 +305,34 @@ def is_valid_video_file(path):
     cap.release()
     return ret
 
+def extract_video_metadata(path):
+    """Basic technical video metadata — codec, frame rate, resolution.
+    No new dependency: cv2.VideoCapture (already used for frame extraction
+    and validation) exposes all of this directly. Deeper container/creation
+    metadata (embedded creation date, provenance manifests like C2PA) is
+    NOT attempted here — that would need a different library and hasn't
+    been asked for."""
+    cap = cv2.VideoCapture(path)
+    if not cap.isOpened():
+        cap.release()
+        return None
+
+    fourcc_int = int(cap.get(cv2.CAP_PROP_FOURCC))
+    codec = "".join(chr((fourcc_int >> 8 * i) & 0xFF) for i in range(4)).strip().strip("\x00")
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    cap.release()
+
+    metadata = {}
+    if codec:
+        metadata["codec"] = codec
+    if fps:
+        metadata["fps"] = round(fps, 2)
+    if width and height:
+        metadata["resolution"] = f"{width}x{height}"
+    return metadata or None
+
 def sha256_of_file(path):
     """Evidence-integrity hash of exactly what's stored on disk — lets a
     report recipient confirm which exact file a given verdict belongs to."""
@@ -565,6 +593,7 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
         results = analyze_ai_generated_video(frames, file.filename)
 
     file_hash = sha256_of_file(file_path)
+    video_metadata = extract_video_metadata(file_path)
     review_status = compute_review_status(results["verdict"])
 
     record = models.Upload(
@@ -574,6 +603,7 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
         class_scores=results["class_scores"],
         heatmap_path=results["heatmap_path"], explanation=results["explanation"],
         file_hash=file_hash, timeline=results.get("timeline"), review_status=review_status,
+        file_metadata=video_metadata,
     )
     db.add(record)
     db.commit()

@@ -49,6 +49,9 @@ METADATA_LABELS = {
     "image_height": "Height (px)",
     "gps_latitude": "GPS Latitude",
     "gps_longitude": "GPS Longitude",
+    "codec": "Codec",
+    "fps": "Frame Rate (FPS)",
+    "resolution": "Resolution",
 }
 
 
@@ -196,26 +199,28 @@ def generate_report_pdf(upload) -> bytes:
             y -= 4.5 * mm
         y -= 5.5 * mm
 
-    # --- File metadata (EXIF) — images only, since that's all we extract ---
-    if upload.media_type == "image":
-        c.setFont("Courier-Bold", 9)
+    # --- File metadata: EXIF for images, codec/FPS/resolution for video ---
+    c.setFont("Courier-Bold", 9)
+    c.setFillColor(INK)
+    c.drawString(margin, y, "FILE METADATA")
+    y -= 7 * mm
+    c.setFont("Courier", 9)
+    if upload.file_metadata:
         c.setFillColor(INK)
-        c.drawString(margin, y, "FILE METADATA")
-        y -= 7 * mm
-        c.setFont("Courier", 9)
-        if upload.file_metadata:
-            c.setFillColor(INK)
-            for key, label in METADATA_LABELS.items():
-                if key in upload.file_metadata:
-                    c.drawString(margin, y, f"{label.upper()}: {upload.file_metadata[key]}")
-                    y -= 4.5 * mm
-        else:
-            c.setFillColor(DIM)
+        for key, label in METADATA_LABELS.items():
+            if key in upload.file_metadata:
+                c.drawString(margin, y, f"{label.upper()}: {upload.file_metadata[key]}")
+                y -= 4.5 * mm
+    else:
+        c.setFillColor(DIM)
+        if upload.media_type == "image":
             c.drawString(margin, y, "No embedded metadata found in this file (common for AI-generated")
             y -= 4.2 * mm
             c.drawString(margin, y, "images and photos shared through apps that strip EXIF data).")
-            y -= 4.5 * mm
-        y -= 6 * mm
+        else:
+            c.drawString(margin, y, "No technical metadata could be read from this file.")
+        y -= 4.5 * mm
+    y -= 6 * mm
 
     # --- Explanation ---
     if upload.explanation:
