@@ -5,6 +5,7 @@ import Login from './pages/Login';
 import Signup from './pages/Signup';
 import Dashboard from './pages/Dashboard';
 import Transparency from './pages/Transparency';
+import Review from './pages/Review';
 
 function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(!!localStorage.getItem('token'));
@@ -25,6 +26,10 @@ function App() {
         <Route
           path="/dashboard"
           element={isLoggedIn ? <Dashboard onLogout={() => setIsLoggedIn(false)} /> : <Navigate to="/login" />}
+        />
+        <Route
+          path="/review"
+          element={isLoggedIn ? <Review onLogout={() => setIsLoggedIn(false)} /> : <Navigate to="/login" />}
         />
         <Route path="*" element={<Navigate to="/" />} />
       </Routes>

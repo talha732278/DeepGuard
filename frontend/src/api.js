@@ -46,3 +46,10 @@ export const downloadReport = (uploadId) =>
     ...authHeader(),
     responseType: 'blob',
   });
+
+export const getMe = () => axios.get(`${API_URL}/me`, authHeader());
+
+export const getReviewQueue = () => axios.get(`${API_URL}/admin/review-queue`, authHeader());
+
+export const submitReviewDecision = (uploadId, decision, note) =>
+  axios.post(`${API_URL}/admin/review-queue/${uploadId}/decision`, { decision, note }, authHeader());

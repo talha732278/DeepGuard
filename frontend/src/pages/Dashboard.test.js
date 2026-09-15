@@ -1,12 +1,14 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import Dashboard from './Dashboard';
-import { analyzeImage, analyzeVideo, getMyUploads, downloadReport } from '../api';
+import { analyzeImage, analyzeVideo, getMyUploads, downloadReport, getMe } from '../api';
 
 jest.mock('../api', () => ({
   analyzeImage: jest.fn(),
   analyzeVideo: jest.fn(),
   getMyUploads: jest.fn(),
   downloadReport: jest.fn(),
+  getMe: jest.fn(),
   getErrorMessage: (err, fallback) => err?.response?.data?.detail || fallback,
 }));
 
@@ -14,12 +16,22 @@ function makeFile(name, type) {
   return new File(['dummy content'], name, { type });
 }
 
+function renderDashboard() {
+  return render(
+    <MemoryRouter>
+      <Dashboard onLogout={jest.fn()} />
+    </MemoryRouter>
+  );
+}
+
 beforeEach(() => {
   analyzeImage.mockReset();
   analyzeVideo.mockReset();
   getMyUploads.mockReset();
   downloadReport.mockReset();
+  getMe.mockReset();
   getMyUploads.mockResolvedValue({ data: [] });
+  getMe.mockResolvedValue({ data: { id: 1, email: 'user@example.com', is_admin: false } });
   // jsdom doesn't implement the Blob URL APIs the download flow uses, and
   // treats a real click on an <a href="blob:..."> as page navigation.
   window.URL.createObjectURL = jest.fn(() => 'blob:mock-url');
@@ -28,14 +40,14 @@ beforeEach(() => {
 });
 
 test('defaults to Image with the fixed AI-Generated Image Detection option', async () => {
-  render(<Dashboard onLogout={jest.fn()} />);
+  renderDashboard();
   await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
   expect(screen.getByText('AI-Generated Image Detection')).toBeInTheDocument();
   expect(screen.queryByText('Deepfake / Face-Swap')).not.toBeInTheDocument();
 });
 
 test('switching to Video reveals the two selectable detection categories', async () => {
-  render(<Dashboard onLogout={jest.fn()} />);
+  renderDashboard();
   await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
 
   fireEvent.click(screen.getByText(/^Video$/));
@@ -44,7 +56,7 @@ test('switching to Video reveals the two selectable detection categories', async
 });
 
 test('uploading a mismatched file type shows a validation error and blocks analysis', async () => {
-  render(<Dashboard onLogout={jest.fn()} />);
+  renderDashboard();
   await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
 
   // mediaType is "image" by default — pick an .mp4 file, which shouldn't be accepted
@@ -71,7 +83,7 @@ test('a matching file enables Analyze, and a successful scan renders the real ve
     },
   });
 
-  render(<Dashboard onLogout={jest.fn()} />);
+  renderDashboard();
   await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
 
   const input = document.querySelector('input[type="file"]');
@@ -104,7 +116,7 @@ test('clicking Download Report fetches the PDF and triggers a real download for 
   });
   downloadReport.mockResolvedValueOnce({ data: new Blob(['%PDF-fake'], { type: 'application/pdf' }) });
 
-  render(<Dashboard onLogout={jest.fn()} />);
+  renderDashboard();
   await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
 
   const input = document.querySelector('input[type="file"]');
@@ -133,7 +145,7 @@ test('a low-confidence scan renders as UNCERTAIN rather than a forced verdict', 
     },
   });
 
-  render(<Dashboard onLogout={jest.fn()} />);
+  renderDashboard();
   await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
 
   const input = document.querySelector('input[type="file"]');
@@ -161,7 +173,7 @@ test('a successful scan displays the real SHA-256 evidence hash', async () => {
     },
   });
 
-  render(<Dashboard onLogout={jest.fn()} />);
+  renderDashboard();
   await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
 
   const input = document.querySelector('input[type="file"]');
@@ -192,7 +204,7 @@ test('a video scan with a frame timeline renders one segment per sampled frame',
     },
   });
 
-  render(<Dashboard onLogout={jest.fn()} />);
+  renderDashboard();
   await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
 
   fireEvent.click(screen.getByText(/^Video$/));
@@ -231,7 +243,7 @@ test('an image scan with EXIF data renders the real file metadata', async () => 
     },
   });
 
-  render(<Dashboard onLogout={jest.fn()} />);
+  renderDashboard();
   await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
 
   const input = document.querySelector('input[type="file"]');
@@ -263,7 +275,7 @@ test('an image scan with no EXIF data shows the honest "no metadata" message', a
     },
   });
 
-  render(<Dashboard onLogout={jest.fn()} />);
+  renderDashboard();
   await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
 
   const input = document.querySelector('input[type="file"]');
@@ -279,7 +291,7 @@ test('a failed scan shows the real backend error, not a generic message', async 
     response: { data: { detail: "This doesn't look like a valid image file. Please upload a JPG or PNG image." } },
   });
 
-  render(<Dashboard onLogout={jest.fn()} />);
+  renderDashboard();
   await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
 
   const input = document.querySelector('input[type="file"]');
@@ -303,7 +315,7 @@ test('video analysis sends the selected detection_type to the real API', async (
     },
   });
 
-  render(<Dashboard onLogout={jest.fn()} />);
+  renderDashboard();
   await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
 
   fireEvent.click(screen.getByText(/^Video$/));
@@ -315,4 +327,67 @@ test('video analysis sends the selected detection_type to the real API', async (
 
   await waitFor(() => expect(analyzeVideo).toHaveBeenCalledWith(expect.any(File), 'ai_generated'));
   expect(await screen.findByText('AI-GENERATED', { selector: '.verdict-badge' })).toBeInTheDocument();
+});
+
+test('an admin user sees a Review Queue link; a regular user does not', async () => {
+  getMe.mockResolvedValue({ data: { id: 1, email: 'admin@example.com', is_admin: true } });
+  renderDashboard();
+  expect(await screen.findByRole('link', { name: /review queue/i })).toBeInTheDocument();
+});
+
+test('a regular (non-admin) user does not see a Review Queue link', async () => {
+  getMe.mockResolvedValue({ data: { id: 2, email: 'user@example.com', is_admin: false } });
+  renderDashboard();
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+  expect(screen.queryByRole('link', { name: /review queue/i })).not.toBeInTheDocument();
+});
+
+test('a scan flagged for human review shows the pending-review notice', async () => {
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 12,
+      media_type: 'image',
+      detection_type: 'ai_generated',
+      verdict: 'UNCERTAIN',
+      confidence: 54.0,
+      class_scores: { fake: 54.0, real: 46.0 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Inconclusive test explanation.',
+      review_status: 'needs_review',
+    },
+  });
+
+  renderDashboard();
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('UNCERTAIN', { selector: '.verdict-badge' });
+  expect(screen.getByText(/flagged for human review/i)).toBeInTheDocument();
+});
+
+test('upload history shows review status for each analysis', async () => {
+  getMyUploads.mockResolvedValue({
+    data: [
+      {
+        id: 20, media_type: 'image', detection_type: 'ai_generated', verdict: 'FAKE',
+        confidence: 98.0, uploaded_at: '2026-01-01T00:00:00', review_status: 'auto_approved',
+      },
+      {
+        id: 21, media_type: 'image', detection_type: 'ai_generated', verdict: 'UNCERTAIN',
+        confidence: 55.0, uploaded_at: '2026-01-02T00:00:00', review_status: 'needs_review',
+      },
+      {
+        id: 22, media_type: 'image', detection_type: 'ai_generated', verdict: 'UNCERTAIN',
+        confidence: 52.0, uploaded_at: '2026-01-03T00:00:00', review_status: 'approved',
+      },
+    ],
+  });
+
+  renderDashboard();
+  expect(await screen.findByText('Auto-Approved')).toBeInTheDocument();
+  expect(screen.getByText('Pending Review')).toBeInTheDocument();
+  expect(screen.getByText('Approved')).toBeInTheDocument();
 });

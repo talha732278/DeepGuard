@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Image as ImageIcon, Film, UploadCloud, LogOut, AlertTriangle, FileDown } from 'lucide-react';
-import { analyzeImage, analyzeVideo, getMyUploads, downloadReport, getErrorMessage } from '../api';
+import { Link } from 'react-router-dom';
+import { Image as ImageIcon, Film, UploadCloud, LogOut, AlertTriangle, FileDown, Clock } from 'lucide-react';
+import { analyzeImage, analyzeVideo, getMyUploads, downloadReport, getMe, getErrorMessage } from '../api';
 
 const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png'];
 const VIDEO_EXTENSIONS = ['mp4', 'mov', 'avi'];
@@ -16,6 +17,7 @@ function Dashboard({ onLogout }) {
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(false);
   const [downloadingId, setDownloadingId] = useState(null);
+  const [isAdmin, setIsAdmin] = useState(false);
 
   const loadHistory = async () => {
     try {
@@ -24,7 +26,10 @@ function Dashboard({ onLogout }) {
     } catch (err) {}
   };
 
-  useEffect(() => { loadHistory(); }, []);
+  useEffect(() => {
+    loadHistory();
+    getMe().then((res) => setIsAdmin(!!res.data.is_admin)).catch(() => {});
+  }, []);
 
   const resetSelection = () => {
     setFile(null);
@@ -138,6 +143,20 @@ function Dashboard({ onLogout }) {
 
   const sigLabel = (key) => key.replace('_', '-').toUpperCase();
 
+  const reviewStatusBadgeClass = (status) => {
+    if (status === 'needs_review') return 'uncertain';
+    if (status === 'approved') return 'real';
+    if (status === 'rejected') return 'fake';
+    return '';
+  };
+
+  const reviewStatusLabel = (status) => {
+    if (status === 'needs_review') return 'Pending Review';
+    if (status === 'approved') return 'Approved';
+    if (status === 'rejected') return 'Rejected';
+    return 'Auto-Approved';
+  };
+
   const timelineBucket = (pct) => {
     if (pct >= 60) return 'bad';
     if (pct >= 30) return 'mid';
@@ -174,9 +193,12 @@ function Dashboard({ onLogout }) {
           <h1>DeepGuard</h1>
           <div className="tagline">Detect AI-generated images and videos</div>
         </div>
-        <button className="logout-btn" onClick={handleLogout}>
-          <LogOut size={14} style={{ verticalAlign: -2, marginRight: 6 }} />Log Out
-        </button>
+        <div className="dashboard-header-actions">
+          {isAdmin && <Link to="/review" className="logout-btn">Review Queue</Link>}
+          <button className="logout-btn" onClick={handleLogout}>
+            <LogOut size={14} style={{ verticalAlign: -2, marginRight: 6 }} />Log Out
+          </button>
+        </div>
       </motion.div>
 
       <motion.div
@@ -276,6 +298,12 @@ function Dashboard({ onLogout }) {
                   <div className="result-check-label">{detectionLabel(result)}</div>
                   <div className={`verdict-badge ${badgeClass(result.verdict)}`}>{result.verdict}</div>
                   <div className="confidence-text">Confidence {result.confidence.toFixed(1)}%</div>
+                  {result.review_status === 'needs_review' && (
+                    <div className="review-pending-badge">
+                      <Clock size={12} style={{ verticalAlign: -2, marginRight: 6 }} />
+                      Flagged for human review — this verdict isn't final yet
+                    </div>
+                  )}
                   <button
                     type="button"
                     className="download-report-btn"
@@ -404,7 +432,7 @@ function Dashboard({ onLogout }) {
         ) : (
           <table>
             <thead>
-              <tr><th>Check</th><th>Verdict</th><th>Confidence</th><th>Date</th><th>Report</th></tr>
+              <tr><th>Check</th><th>Verdict</th><th>Confidence</th><th>Status</th><th>Date</th><th>Report</th></tr>
             </thead>
             <tbody>
               {history.map(item => (
@@ -412,6 +440,15 @@ function Dashboard({ onLogout }) {
                   <td>{detectionLabel(item)}</td>
                   <td><span className={`badge ${badgeClass(item.verdict)}`}>{item.verdict}</span></td>
                   <td>{item.confidence.toFixed(1)}%</td>
+                  <td>
+                    {item.review_status && item.review_status !== 'auto_approved' ? (
+                      <span className={`badge ${reviewStatusBadgeClass(item.review_status)}`}>
+                        {reviewStatusLabel(item.review_status)}
+                      </span>
+                    ) : (
+                      <span className="review-status-plain">Auto-Approved</span>
+                    )}
+                  </td>
                   <td>{new Date(item.uploaded_at).toLocaleString()}</td>
                   <td>
                     <button

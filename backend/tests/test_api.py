@@ -10,7 +10,9 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 
-from main import app, apply_uncertainty, UNCERTAIN_THRESHOLD
+import models
+from database import SessionLocal
+from main import app, apply_uncertainty, UNCERTAIN_THRESHOLD, compute_review_status
 
 client = TestClient(app)
 
@@ -66,6 +68,36 @@ def _signup_and_login(tag="user", password="TestPass123"):
     assert resp.status_code == 200, resp.text
     token = resp.json()["access_token"]
     return email, {"Authorization": f"Bearer {token}"}
+
+
+def _signup_admin_and_login(monkeypatch, tag="admin", password="AdminPass123"):
+    email = _unique_email(tag)
+    monkeypatch.setenv("ADMIN_EMAILS", email)
+    return _signup_and_login_with_email(email, password)
+
+
+def _signup_and_login_with_email(email, password):
+    resp = client.post("/signup", json={"email": email, "password": password})
+    assert resp.status_code == 200, resp.text
+    resp = client.post("/login", data={"username": email, "password": password})
+    assert resp.status_code == 200, resp.text
+    token = resp.json()["access_token"]
+    return email, {"Authorization": f"Bearer {token}"}
+
+
+def _force_review_status(upload_id, status):
+    """Real model confidence can't be dialed down to a specific number on
+    demand, so integration tests for the review-queue mechanics (listing,
+    approve/reject, isolation) set the flag directly rather than depending
+    on a real model producing a low-confidence result — the threshold logic
+    itself is covered separately by compute_review_status's unit tests."""
+    db = SessionLocal()
+    try:
+        record = db.query(models.Upload).filter(models.Upload.id == upload_id).first()
+        record.review_status = status
+        db.commit()
+    finally:
+        db.close()
 
 
 # ---------- auth ----------
@@ -393,4 +425,160 @@ def test_download_report_rejects_other_users_uploads():
     upload_id = analyze_resp.json()["id"]
 
     resp = client.get(f"/my-uploads/{upload_id}/report", headers=headers_b)
+    assert resp.status_code == 404
+
+
+# ---------- human-review queue ----------
+
+def test_compute_review_status_flags_only_uncertain_verdicts():
+    assert compute_review_status("UNCERTAIN") == "needs_review"
+    assert compute_review_status("FAKE") == "auto_approved"
+    assert compute_review_status("REAL") == "auto_approved"
+    assert compute_review_status("DEEPFAKE") == "auto_approved"
+
+
+def test_signup_with_admin_email_grants_admin_access(monkeypatch):
+    _, headers = _signup_admin_and_login(monkeypatch, "adminflag")
+    resp = client.get("/me", headers=headers)
+    assert resp.status_code == 200
+    assert resp.json()["is_admin"] is True
+
+
+def test_signup_with_non_admin_email_is_not_admin(monkeypatch):
+    monkeypatch.setenv("ADMIN_EMAILS", "someone-else@example.com")
+    _, headers = _signup_and_login("regularflag")
+    resp = client.get("/me", headers=headers)
+    assert resp.status_code == 200
+    assert resp.json()["is_admin"] is False
+
+
+def test_me_requires_auth():
+    resp = client.get("/me")
+    assert resp.status_code == 401
+
+
+def test_review_queue_requires_auth():
+    resp = client.get("/admin/review-queue")
+    assert resp.status_code == 401
+
+
+def test_review_queue_requires_admin():
+    _, headers = _signup_and_login("notadmin")
+    resp = client.get("/admin/review-queue", headers=headers)
+    assert resp.status_code == 403
+
+
+def test_review_decision_requires_admin():
+    _, headers = _signup_and_login("notadmin2")
+    resp = client.post(
+        "/admin/review-queue/1/decision", headers=headers,
+        json={"decision": "approved"},
+    )
+    assert resp.status_code == 403
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_review_queue_lists_needs_review_uploads_for_admin(monkeypatch):
+    user_email, user_headers = _signup_and_login("reviewee")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=user_headers,
+            files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    upload_id = analyze_resp.json()["id"]
+    _force_review_status(upload_id, "needs_review")
+
+    _, admin_headers = _signup_admin_and_login(monkeypatch, "reviewer")
+    resp = client.get("/admin/review-queue", headers=admin_headers)
+    assert resp.status_code == 200
+    queue = resp.json()
+    matching = [item for item in queue if item["id"] == upload_id]
+    assert len(matching) == 1
+    assert matching[0]["review_status"] == "needs_review"
+    assert matching[0]["uploader_email"] == user_email
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_review_queue_does_not_list_auto_approved_uploads(monkeypatch):
+    _, user_headers = _signup_and_login("confident")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=user_headers,
+            files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    upload_id = analyze_resp.json()["id"]
+    _force_review_status(upload_id, "auto_approved")
+
+    _, admin_headers = _signup_admin_and_login(monkeypatch, "reviewer4")
+    resp = client.get("/admin/review-queue", headers=admin_headers)
+    ids_in_queue = [item["id"] for item in resp.json()]
+    assert upload_id not in ids_in_queue
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_admin_can_approve_a_pending_upload_and_it_leaves_the_queue(monkeypatch):
+    _, user_headers = _signup_and_login("reviewee2")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=user_headers,
+            files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    upload_id = analyze_resp.json()["id"]
+    _force_review_status(upload_id, "needs_review")
+
+    _, admin_headers = _signup_admin_and_login(monkeypatch, "reviewer2")
+    resp = client.post(
+        f"/admin/review-queue/{upload_id}/decision", headers=admin_headers,
+        json={"decision": "approved", "note": "Looks correct on manual check."},
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["review_status"] == "approved"
+    assert data["reviewed_by"] is not None
+    assert data["review_note"] == "Looks correct on manual check."
+
+    queue_resp = client.get("/admin/review-queue", headers=admin_headers)
+    ids_in_queue = [item["id"] for item in queue_resp.json()]
+    assert upload_id not in ids_in_queue
+
+    my_uploads = client.get("/my-uploads", headers=user_headers).json()
+    reviewed = next(u for u in my_uploads if u["id"] == upload_id)
+    assert reviewed["review_status"] == "approved"
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_admin_can_reject_a_pending_upload(monkeypatch):
+    _, user_headers = _signup_and_login("reviewee3")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=user_headers,
+            files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    upload_id = analyze_resp.json()["id"]
+    _force_review_status(upload_id, "needs_review")
+
+    _, admin_headers = _signup_admin_and_login(monkeypatch, "reviewer5")
+    resp = client.post(
+        f"/admin/review-queue/{upload_id}/decision", headers=admin_headers,
+        json={"decision": "rejected"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["review_status"] == "rejected"
+
+
+def test_review_decision_rejects_invalid_decision_value(monkeypatch):
+    _, admin_headers = _signup_admin_and_login(monkeypatch, "reviewer3")
+    resp = client.post(
+        "/admin/review-queue/999999/decision", headers=admin_headers,
+        json={"decision": "not_a_real_decision"},
+    )
+    assert resp.status_code == 400
+
+
+def test_review_decision_404s_for_unknown_upload(monkeypatch):
+    _, admin_headers = _signup_admin_and_login(monkeypatch, "reviewer6")
+    resp = client.post(
+        "/admin/review-queue/999999/decision", headers=admin_headers,
+        json={"decision": "approved"},
+    )
     assert resp.status_code == 404

@@ -6,6 +6,7 @@ from fastapi.responses import Response
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 import hashlib, json, os, shutil, torch, torch.nn as nn
+from datetime import datetime
 from torchvision import transforms, models as tv_models
 from PIL import Image, UnidentifiedImageError
 from PIL.ExifTags import TAGS, GPSTAGS
@@ -45,6 +46,29 @@ if "uploads" in _inspector.get_table_names():
     if "file_metadata" not in existing_cols:
         with engine.connect() as conn:
             conn.execute(text("ALTER TABLE uploads ADD COLUMN file_metadata JSON"))
+            conn.commit()
+    if "review_status" not in existing_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE uploads ADD COLUMN review_status VARCHAR"))
+            conn.execute(text("UPDATE uploads SET review_status = 'auto_approved' WHERE review_status IS NULL"))
+            conn.commit()
+    if "reviewed_by" not in existing_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE uploads ADD COLUMN reviewed_by VARCHAR"))
+            conn.commit()
+    if "reviewed_at" not in existing_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE uploads ADD COLUMN reviewed_at DATETIME"))
+            conn.commit()
+    if "review_note" not in existing_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE uploads ADD COLUMN review_note VARCHAR"))
+            conn.commit()
+if "users" in _inspector.get_table_names():
+    existing_user_cols = {c["name"] for c in _inspector.get_columns("users")}
+    if "is_admin" not in existing_user_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE users ADD COLUMN is_admin BOOLEAN DEFAULT 0"))
             conn.commit()
 
 app = FastAPI()
@@ -147,6 +171,13 @@ def apply_uncertainty(raw_verdict, confidence_pct):
     honest "UNCERTAIN" label. Kept as a standalone function so the
     threshold rule itself is unit-testable without real model inference."""
     return raw_verdict if confidence_pct >= UNCERTAIN_THRESHOLD else "UNCERTAIN"
+
+def compute_review_status(verdict):
+    """UNCERTAIN verdicts go into the human-review queue instead of being
+    shown as a final answer — the model doesn't get the last word on the
+    cases it flagged as unsure itself. Standalone for the same reason as
+    apply_uncertainty: unit-testable without real model inference."""
+    return "needs_review" if verdict == "UNCERTAIN" else "auto_approved"
 
 # --- Grad-CAM + explanation ---
 def generate_heatmap(model, pil_image, predicted_class_index, save_path):
@@ -428,11 +459,17 @@ def signup(user: schemas.UserCreate, db: Session = Depends(get_db)):
     existing = db.query(models.User).filter(models.User.email == user.email).first()
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
-    new_user = models.User(email=user.email, hashed_password=auth.hash_password(user.password))
+    admin_emails = {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()}
+    is_admin = user.email.strip().lower() in admin_emails
+    new_user = models.User(email=user.email, hashed_password=auth.hash_password(user.password), is_admin=is_admin)
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
     return new_user
+
+@app.get("/me", response_model=schemas.UserOut)
+def get_me(current_user: models.User = Depends(auth.get_current_user)):
+    return current_user
 
 @app.post("/login", response_model=schemas.Token)
 def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
@@ -472,12 +509,13 @@ def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(g
     explanation = build_explanation(verdict, heatmap_info)
     file_hash = sha256_of_file(file_path)
     file_metadata = extract_image_metadata(file_path)
+    review_status = compute_review_status(verdict)
 
     record = models.Upload(user_id=current_user.id, file_path=file_path, media_type="image",
                             detection_type="ai_generated", verdict=verdict, confidence=confidence,
                             class_scores=class_scores,
                             heatmap_path=heatmap_path, explanation=explanation, file_hash=file_hash,
-                            file_metadata=file_metadata)
+                            file_metadata=file_metadata, review_status=review_status)
     db.add(record)
     db.commit()
     db.refresh(record)
@@ -523,6 +561,7 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
         results = analyze_ai_generated_video(frames, file.filename)
 
     file_hash = sha256_of_file(file_path)
+    review_status = compute_review_status(results["verdict"])
 
     record = models.Upload(
         user_id=current_user.id, file_path=file_path, media_type="video",
@@ -530,7 +569,7 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
         verdict=results["verdict"], confidence=results["confidence"],
         class_scores=results["class_scores"],
         heatmap_path=results["heatmap_path"], explanation=results["explanation"],
-        file_hash=file_hash, timeline=results.get("timeline"),
+        file_hash=file_hash, timeline=results.get("timeline"), review_status=review_status,
     )
     db.add(record)
     db.commit()
@@ -582,3 +621,47 @@ def submit_feedback(upload_id: int, feedback: str, db: Session = Depends(get_db)
     record.user_feedback = feedback
     db.commit()
     return {"status": "ok"}
+
+REVIEW_DECISIONS = {"approved", "rejected"}
+
+def _to_admin_upload_out(upload):
+    """Builds the admin-facing view of an upload, adding who it belongs to
+    — the one field regular users never see their own value repeated back
+    for (they already know it's theirs)."""
+    data = schemas.UploadOut.model_validate(upload, from_attributes=True).model_dump()
+    data["uploader_email"] = upload.owner.email
+    return data
+
+@app.get("/admin/review-queue", response_model=list[schemas.AdminUploadOut])
+def get_review_queue(db: Session = Depends(get_db), admin: models.User = Depends(auth.get_current_admin)):
+    """Every analysis the model itself was unsure about (confidence below
+    UNCERTAIN_THRESHOLD), oldest first — the AI doesn't get the final say
+    on these, a human does."""
+    pending = (
+        db.query(models.Upload)
+        .filter(models.Upload.review_status == "needs_review")
+        .order_by(models.Upload.uploaded_at.asc())
+        .all()
+    )
+    return [_to_admin_upload_out(u) for u in pending]
+
+@app.post("/admin/review-queue/{upload_id}/decision", response_model=schemas.ReviewDecisionOut)
+def submit_review_decision(upload_id: int, payload: schemas.ReviewDecisionRequest,
+                            db: Session = Depends(get_db),
+                            admin: models.User = Depends(auth.get_current_admin)):
+    if payload.decision not in REVIEW_DECISIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid decision '{payload.decision}'. Must be one of: {', '.join(REVIEW_DECISIONS)}.",
+        )
+    record = db.query(models.Upload).filter(models.Upload.id == upload_id).first()
+    if not record:
+        raise HTTPException(status_code=404, detail="Upload not found")
+
+    record.review_status = payload.decision
+    record.reviewed_by = admin.email
+    record.reviewed_at = datetime.utcnow()
+    record.review_note = payload.note
+    db.commit()
+    db.refresh(record)
+    return record
