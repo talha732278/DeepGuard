@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 import models
 from database import SessionLocal
-from main import app, apply_uncertainty, UNCERTAIN_THRESHOLD, compute_review_status
+from main import app, apply_uncertainty, UNCERTAIN_THRESHOLD, compute_review_status, verdict_options_for
 
 client = TestClient(app)
 
@@ -70,31 +70,19 @@ def _signup_and_login(tag="user", password="TestPass123"):
     return email, {"Authorization": f"Bearer {token}"}
 
 
-def _signup_admin_and_login(monkeypatch, tag="admin", password="AdminPass123"):
-    email = _unique_email(tag)
-    monkeypatch.setenv("ADMIN_EMAILS", email)
-    return _signup_and_login_with_email(email, password)
-
-
-def _signup_and_login_with_email(email, password):
-    resp = client.post("/signup", json={"email": email, "password": password})
-    assert resp.status_code == 200, resp.text
-    resp = client.post("/login", data={"username": email, "password": password})
-    assert resp.status_code == 200, resp.text
-    token = resp.json()["access_token"]
-    return email, {"Authorization": f"Bearer {token}"}
-
-
-def _force_review_status(upload_id, status):
+def _force_review_status(upload_id, status, verdict=None):
     """Real model confidence can't be dialed down to a specific number on
-    demand, so integration tests for the review-queue mechanics (listing,
-    approve/reject, isolation) set the flag directly rather than depending
-    on a real model producing a low-confidence result — the threshold logic
-    itself is covered separately by compute_review_status's unit tests."""
+    demand, so integration tests for the confirmation mechanics (which
+    options are offered, ownership, the actual verdict overwrite) set the
+    flag directly rather than depending on a real model producing a
+    low-confidence result — the threshold logic itself is covered
+    separately by compute_review_status's unit tests."""
     db = SessionLocal()
     try:
         record = db.query(models.Upload).filter(models.Upload.id == upload_id).first()
         record.review_status = status
+        if verdict is not None:
+            record.verdict = verdict
         db.commit()
     finally:
         db.close()
@@ -428,157 +416,134 @@ def test_download_report_rejects_other_users_uploads():
     assert resp.status_code == 404
 
 
-# ---------- human-review queue ----------
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_download_report_after_confirmation_reflects_the_confirmed_verdict():
+    """The PDF's transparency note about the original UNCERTAIN call only
+    fires once a verdict has actually been confirmed — make sure it doesn't
+    crash and reflects real (not fabricated) before/after data."""
+    _, headers = _signup_and_login("reportconfirm")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=headers,
+            files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    upload_id = analyze_resp.json()["id"]
+    _force_review_status(upload_id, "needs_confirmation", verdict="UNCERTAIN")
+    client.post(f"/my-uploads/{upload_id}/confirm", headers=headers, json={"verdict": "REAL"})
+
+    resp = client.get(f"/my-uploads/{upload_id}/report", headers=headers)
+    assert resp.status_code == 200
+    assert resp.content.startswith(b"%PDF")
+    assert len(resp.content) > 1000
+
+
+# ---------- self-service verdict confirmation ----------
 
 def test_compute_review_status_flags_only_uncertain_verdicts():
-    assert compute_review_status("UNCERTAIN") == "needs_review"
+    assert compute_review_status("UNCERTAIN") == "needs_confirmation"
     assert compute_review_status("FAKE") == "auto_approved"
     assert compute_review_status("REAL") == "auto_approved"
     assert compute_review_status("DEEPFAKE") == "auto_approved"
 
 
-def test_signup_with_admin_email_grants_admin_access(monkeypatch):
-    _, headers = _signup_admin_and_login(monkeypatch, "adminflag")
-    resp = client.get("/me", headers=headers)
-    assert resp.status_code == 200
-    assert resp.json()["is_admin"] is True
+def test_verdict_options_for_image_are_real_and_fake():
+    assert verdict_options_for("image", None) == ["REAL", "FAKE"]
 
 
-def test_signup_with_non_admin_email_is_not_admin(monkeypatch):
-    monkeypatch.setenv("ADMIN_EMAILS", "someone-else@example.com")
-    _, headers = _signup_and_login("regularflag")
-    resp = client.get("/me", headers=headers)
-    assert resp.status_code == 200
-    assert resp.json()["is_admin"] is False
+def test_verdict_options_for_deepfake_video_include_faceswap():
+    assert verdict_options_for("video", "deepfake") == ["REAL", "DEEPFAKE", "FACESWAP"]
 
 
-def test_me_requires_auth():
-    resp = client.get("/me")
+def test_verdict_options_for_ai_generated_video_are_real_and_ai_generated():
+    assert verdict_options_for("video", "ai_generated") == ["REAL", "AI-GENERATED"]
+
+
+def test_confirm_verdict_requires_auth():
+    resp = client.post("/my-uploads/1/confirm", json={"verdict": "REAL"})
     assert resp.status_code == 401
 
 
-def test_review_queue_requires_auth():
-    resp = client.get("/admin/review-queue")
-    assert resp.status_code == 401
-
-
-def test_review_queue_requires_admin():
-    _, headers = _signup_and_login("notadmin")
-    resp = client.get("/admin/review-queue", headers=headers)
-    assert resp.status_code == 403
-
-
-def test_review_decision_requires_admin():
-    _, headers = _signup_and_login("notadmin2")
+def test_confirm_verdict_404s_for_unowned_upload():
+    _, headers_a = _signup_and_login("confirmA")
+    _, headers_b = _signup_and_login("confirmB")
     resp = client.post(
-        "/admin/review-queue/1/decision", headers=headers,
-        json={"decision": "approved"},
+        "/my-uploads/1/confirm", headers=headers_b,
+        json={"verdict": "REAL"},
     )
-    assert resp.status_code == 403
+    assert resp.status_code == 404
 
 
 @pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
-def test_review_queue_lists_needs_review_uploads_for_admin(monkeypatch):
-    user_email, user_headers = _signup_and_login("reviewee")
+def test_confirm_verdict_rejects_when_not_pending():
+    """A confidently-decided (auto_approved) upload isn't awaiting anyone's
+    confirmation — there's nothing for the uploader to resolve."""
+    _, headers = _signup_and_login("notpending")
     with open(SAMPLE_IMAGE, "rb") as f:
         analyze_resp = client.post(
-            "/analyze/image", headers=user_headers,
+            "/analyze/image", headers=headers,
             files={"file": ("fake_10.jpg", f, "image/jpeg")},
         )
     upload_id = analyze_resp.json()["id"]
-    _force_review_status(upload_id, "needs_review")
+    assert analyze_resp.json()["review_status"] == "auto_approved"
 
-    _, admin_headers = _signup_admin_and_login(monkeypatch, "reviewer")
-    resp = client.get("/admin/review-queue", headers=admin_headers)
-    assert resp.status_code == 200
-    queue = resp.json()
-    matching = [item for item in queue if item["id"] == upload_id]
-    assert len(matching) == 1
-    assert matching[0]["review_status"] == "needs_review"
-    assert matching[0]["uploader_email"] == user_email
-
-
-@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
-def test_review_queue_does_not_list_auto_approved_uploads(monkeypatch):
-    _, user_headers = _signup_and_login("confident")
-    with open(SAMPLE_IMAGE, "rb") as f:
-        analyze_resp = client.post(
-            "/analyze/image", headers=user_headers,
-            files={"file": ("fake_10.jpg", f, "image/jpeg")},
-        )
-    upload_id = analyze_resp.json()["id"]
-    _force_review_status(upload_id, "auto_approved")
-
-    _, admin_headers = _signup_admin_and_login(monkeypatch, "reviewer4")
-    resp = client.get("/admin/review-queue", headers=admin_headers)
-    ids_in_queue = [item["id"] for item in resp.json()]
-    assert upload_id not in ids_in_queue
-
-
-@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
-def test_admin_can_approve_a_pending_upload_and_it_leaves_the_queue(monkeypatch):
-    _, user_headers = _signup_and_login("reviewee2")
-    with open(SAMPLE_IMAGE, "rb") as f:
-        analyze_resp = client.post(
-            "/analyze/image", headers=user_headers,
-            files={"file": ("fake_10.jpg", f, "image/jpeg")},
-        )
-    upload_id = analyze_resp.json()["id"]
-    _force_review_status(upload_id, "needs_review")
-
-    _, admin_headers = _signup_admin_and_login(monkeypatch, "reviewer2")
-    resp = client.post(
-        f"/admin/review-queue/{upload_id}/decision", headers=admin_headers,
-        json={"decision": "approved", "note": "Looks correct on manual check."},
-    )
-    assert resp.status_code == 200, resp.text
-    data = resp.json()
-    assert data["review_status"] == "approved"
-    assert data["reviewed_by"] is not None
-    assert data["review_note"] == "Looks correct on manual check."
-
-    queue_resp = client.get("/admin/review-queue", headers=admin_headers)
-    ids_in_queue = [item["id"] for item in queue_resp.json()]
-    assert upload_id not in ids_in_queue
-
-    my_uploads = client.get("/my-uploads", headers=user_headers).json()
-    reviewed = next(u for u in my_uploads if u["id"] == upload_id)
-    assert reviewed["review_status"] == "approved"
-
-
-@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
-def test_admin_can_reject_a_pending_upload(monkeypatch):
-    _, user_headers = _signup_and_login("reviewee3")
-    with open(SAMPLE_IMAGE, "rb") as f:
-        analyze_resp = client.post(
-            "/analyze/image", headers=user_headers,
-            files={"file": ("fake_10.jpg", f, "image/jpeg")},
-        )
-    upload_id = analyze_resp.json()["id"]
-    _force_review_status(upload_id, "needs_review")
-
-    _, admin_headers = _signup_admin_and_login(monkeypatch, "reviewer5")
-    resp = client.post(
-        f"/admin/review-queue/{upload_id}/decision", headers=admin_headers,
-        json={"decision": "rejected"},
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["review_status"] == "rejected"
-
-
-def test_review_decision_rejects_invalid_decision_value(monkeypatch):
-    _, admin_headers = _signup_admin_and_login(monkeypatch, "reviewer3")
-    resp = client.post(
-        "/admin/review-queue/999999/decision", headers=admin_headers,
-        json={"decision": "not_a_real_decision"},
-    )
+    resp = client.post(f"/my-uploads/{upload_id}/confirm", headers=headers, json={"verdict": "REAL"})
     assert resp.status_code == 400
 
 
-def test_review_decision_404s_for_unknown_upload(monkeypatch):
-    _, admin_headers = _signup_admin_and_login(monkeypatch, "reviewer6")
-    resp = client.post(
-        "/admin/review-queue/999999/decision", headers=admin_headers,
-        json={"decision": "approved"},
-    )
-    assert resp.status_code == 404
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_confirm_verdict_rejects_option_outside_that_checks_classes():
+    _, headers = _signup_and_login("badoption")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=headers,
+            files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    upload_id = analyze_resp.json()["id"]
+    _force_review_status(upload_id, "needs_confirmation", verdict="UNCERTAIN")
+
+    # DEEPFAKE is a valid option for video checks, not for an image check.
+    resp = client.post(f"/my-uploads/{upload_id}/confirm", headers=headers, json={"verdict": "DEEPFAKE"})
+    assert resp.status_code == 400
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_confirm_verdict_overwrites_verdict_and_records_the_original():
+    _, headers = _signup_and_login("confirmimg")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=headers,
+            files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    upload_id = analyze_resp.json()["id"]
+    _force_review_status(upload_id, "needs_confirmation", verdict="UNCERTAIN")
+
+    resp = client.post(f"/my-uploads/{upload_id}/confirm", headers=headers, json={"verdict": "REAL"})
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["verdict"] == "REAL"
+    assert data["original_verdict"] == "UNCERTAIN"
+    assert data["review_status"] == "confirmed"
+    assert data["confirmed_at"] is not None
+
+    # And the change persists on subsequent reads, not just the response.
+    my_uploads = client.get("/my-uploads", headers=headers).json()
+    updated = next(u for u in my_uploads if u["id"] == upload_id)
+    assert updated["verdict"] == "REAL"
+    assert updated["review_status"] == "confirmed"
+
+
+@pytest.mark.skipif(not os.path.exists(DEEPFAKE_VIDEO), reason="sample video not present on this machine")
+def test_confirm_verdict_accepts_faceswap_for_a_deepfake_check():
+    _, headers = _signup_and_login("confirmvid")
+    with open(DEEPFAKE_VIDEO, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/video", headers=headers,
+            files={"file": ("004_982.mp4", f, "video/mp4")},
+            data={"detection_type": "deepfake"},
+        )
+    upload_id = analyze_resp.json()["id"]
+    _force_review_status(upload_id, "needs_confirmation", verdict="UNCERTAIN")
+
+    resp = client.post(f"/my-uploads/{upload_id}/confirm", headers=headers, json={"verdict": "FACESWAP"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["verdict"] == "FACESWAP"

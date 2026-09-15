@@ -28,12 +28,11 @@ The frontend makes you pick a category explicitly — it won't guess, and it won
    - Video verdicts for deepfake/face-swap come from a **temporal GRU** sitting on top of per-frame CNN features — it sees the whole sampled frame sequence at once, not just an average of independent per-frame guesses (this measurably beat naive averaging: 92.00% → 93.50%, see `MODEL_CARD.md`)
    - A **Grad-CAM heatmap** is generated on the most relevant frame, highlighting the region that most influenced the decision
    - Below 60% confidence, the verdict is reported as **UNCERTAIN** rather than forced to REAL/FAKE — a 52%-confidence call isn't meaningfully different from a coin flip, and saying so is more honest than picking a side
-   - UNCERTAIN results don't just get shown to the uploader — they're queued for a **human review** (see below). The model doesn't get the final say on the cases it flagged as unsure itself
 4. **Result** — verdict, confidence, a per-class probability breakdown, the heatmap, and a plain-language explanation, all saved to your account history and downloadable as a **PDF report** at any time
    - Every upload gets a **SHA-256 evidence hash**, computed from the exact bytes saved on disk — lets anyone confirm which file a given verdict belongs to
    - Video results include a **frame-by-frame timeline**: the per-frame fake-probability score plotted against its real timestamp in the source video (not just an unordered bag of sampled frames), shown on-screen and in the PDF report
    - Images get a **real EXIF metadata readout** — camera make/model, lens, software, capture timestamp, and GPS coordinates (with a map link) when the file actually has them. Most AI-generated images and photos shared through messaging apps have none of this, and that absence is shown honestly rather than hidden
-5. **Human review queue** — any UNCERTAIN verdict lands in a review queue at `/review`, visible only to admin accounts (set via `ADMIN_EMAILS` in `backend/.env`). A reviewer sees the same evidence a regular user would (verdict, confidence, explanation, heatmap, uploader) plus an optional note field, and approves or rejects the analysis — the decision, reviewer, and timestamp are recorded and visible back on the uploader's own history
+5. **Self-service confirmation** — an UNCERTAIN result isn't the final answer: the uploader is shown the exact options the model was choosing between (e.g. REAL / FAKE, or REAL / DEEPFAKE / FACESWAP for a face-swap check) and picks which it actually is, right on the dashboard or later from their upload history. That choice overwrites the verdict, and the record keeps a note that the model was originally unsure — no admin or reviewer step involved
 
 ## Tech stack
 
@@ -109,9 +108,7 @@ CI runs both automatically on every push — see `.github/workflows/ci.yml`. Not
 | `/my-uploads` | GET | ✅ | Per-user analysis history |
 | `/my-uploads/{id}/report` | GET | ✅ | Downloadable PDF report for one analysis |
 | `/model-transparency` | GET | — | Real eval numbers powering the `/transparency` page |
-| `/me` | GET | ✅ | Current user's profile, including `is_admin` |
-| `/admin/review-queue` | GET | ✅ (admin) | Uploads flagged UNCERTAIN, awaiting human review |
-| `/admin/review-queue/{id}/decision` | POST | ✅ (admin) | Approve or reject a queued analysis, with an optional note |
+| `/my-uploads/{id}/confirm` | POST | ✅ | Resolve an UNCERTAIN verdict by picking the real answer |
 
 ## Known limitations
 

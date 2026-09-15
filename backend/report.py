@@ -104,7 +104,18 @@ def generate_report_pdf(upload) -> bytes:
     c.setFont("Courier", 11)
     c.setFillColor(INK)
     c.drawString(margin, y, f"Confidence: {upload.confidence:.1f}%")
-    y -= 12 * mm
+    y -= 6 * mm
+
+    if upload.review_status == "confirmed" and upload.original_verdict:
+        c.setFont("Courier-Oblique", 8)
+        c.setFillColor(DIM)
+        c.drawString(
+            margin, y,
+            f"The model was originally unsure ({upload.original_verdict}) — the uploader confirmed this verdict.",
+        )
+        y -= 5 * mm
+
+    y -= 6 * mm
 
     # --- Per-class signal breakdown (mirrors the web UI's signal bars) ---
     if upload.class_scores:

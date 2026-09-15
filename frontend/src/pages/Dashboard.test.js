@@ -1,14 +1,14 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import Dashboard from './Dashboard';
-import { analyzeImage, analyzeVideo, getMyUploads, downloadReport, getMe } from '../api';
+import { analyzeImage, analyzeVideo, getMyUploads, downloadReport, confirmVerdict } from '../api';
 
 jest.mock('../api', () => ({
   analyzeImage: jest.fn(),
   analyzeVideo: jest.fn(),
   getMyUploads: jest.fn(),
   downloadReport: jest.fn(),
-  getMe: jest.fn(),
+  confirmVerdict: jest.fn(),
   getErrorMessage: (err, fallback) => err?.response?.data?.detail || fallback,
 }));
 
@@ -29,9 +29,8 @@ beforeEach(() => {
   analyzeVideo.mockReset();
   getMyUploads.mockReset();
   downloadReport.mockReset();
-  getMe.mockReset();
+  confirmVerdict.mockReset();
   getMyUploads.mockResolvedValue({ data: [] });
-  getMe.mockResolvedValue({ data: { id: 1, email: 'user@example.com', is_admin: false } });
   // jsdom doesn't implement the Blob URL APIs the download flow uses, and
   // treats a real click on an <a href="blob:..."> as page navigation.
   window.URL.createObjectURL = jest.fn(() => 'blob:mock-url');
@@ -329,20 +328,7 @@ test('video analysis sends the selected detection_type to the real API', async (
   expect(await screen.findByText('AI-GENERATED', { selector: '.verdict-badge' })).toBeInTheDocument();
 });
 
-test('an admin user sees a Review Queue link; a regular user does not', async () => {
-  getMe.mockResolvedValue({ data: { id: 1, email: 'admin@example.com', is_admin: true } });
-  renderDashboard();
-  expect(await screen.findByRole('link', { name: /review queue/i })).toBeInTheDocument();
-});
-
-test('a regular (non-admin) user does not see a Review Queue link', async () => {
-  getMe.mockResolvedValue({ data: { id: 2, email: 'user@example.com', is_admin: false } });
-  renderDashboard();
-  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
-  expect(screen.queryByRole('link', { name: /review queue/i })).not.toBeInTheDocument();
-});
-
-test('a scan flagged for human review shows the pending-review notice', async () => {
+test('an UNCERTAIN scan shows a "which is it, really?" prompt with real options', async () => {
   analyzeImage.mockResolvedValueOnce({
     data: {
       id: 12,
@@ -353,7 +339,7 @@ test('a scan flagged for human review shows the pending-review notice', async ()
       class_scores: { fake: 54.0, real: 46.0 },
       heatmap_path: 'uploads/heatmap_test.jpg',
       explanation: 'Inconclusive test explanation.',
-      review_status: 'needs_review',
+      review_status: 'needs_confirmation',
     },
   });
 
@@ -365,10 +351,56 @@ test('a scan flagged for human review shows the pending-review notice', async ()
   fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
 
   await screen.findByText('UNCERTAIN', { selector: '.verdict-badge' });
-  expect(screen.getByText(/flagged for human review/i)).toBeInTheDocument();
+  expect(screen.getByText(/which is it, really/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'REAL' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'FAKE' })).toBeInTheDocument();
 });
 
-test('upload history shows review status for each analysis', async () => {
+test('picking an option submits the real verdict and updates the result in place', async () => {
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 13,
+      media_type: 'image',
+      detection_type: 'ai_generated',
+      verdict: 'UNCERTAIN',
+      confidence: 54.0,
+      class_scores: { fake: 54.0, real: 46.0 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Inconclusive test explanation.',
+      review_status: 'needs_confirmation',
+    },
+  });
+  confirmVerdict.mockResolvedValueOnce({
+    data: {
+      id: 13,
+      media_type: 'image',
+      detection_type: 'ai_generated',
+      verdict: 'REAL',
+      confidence: 54.0,
+      class_scores: { fake: 54.0, real: 46.0 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Inconclusive test explanation.',
+      review_status: 'confirmed',
+      original_verdict: 'UNCERTAIN',
+    },
+  });
+
+  renderDashboard();
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+  await screen.findByText('UNCERTAIN', { selector: '.verdict-badge' });
+
+  fireEvent.click(screen.getByRole('button', { name: 'REAL' }));
+
+  await waitFor(() => expect(confirmVerdict).toHaveBeenCalledWith(13, 'REAL'));
+  expect(await screen.findByText('REAL', { selector: '.verdict-badge' })).toBeInTheDocument();
+  expect(screen.getByText(/originally flagged this uncertain/i)).toBeInTheDocument();
+});
+
+test('upload history offers real inline options for a pending analysis, and shows Confirmed for a resolved one', async () => {
   getMyUploads.mockResolvedValue({
     data: [
       {
@@ -376,18 +408,20 @@ test('upload history shows review status for each analysis', async () => {
         confidence: 98.0, uploaded_at: '2026-01-01T00:00:00', review_status: 'auto_approved',
       },
       {
-        id: 21, media_type: 'image', detection_type: 'ai_generated', verdict: 'UNCERTAIN',
-        confidence: 55.0, uploaded_at: '2026-01-02T00:00:00', review_status: 'needs_review',
+        id: 21, media_type: 'video', detection_type: 'deepfake', verdict: 'UNCERTAIN',
+        confidence: 55.0, uploaded_at: '2026-01-02T00:00:00', review_status: 'needs_confirmation',
       },
       {
-        id: 22, media_type: 'image', detection_type: 'ai_generated', verdict: 'UNCERTAIN',
-        confidence: 52.0, uploaded_at: '2026-01-03T00:00:00', review_status: 'approved',
+        id: 22, media_type: 'image', detection_type: 'ai_generated', verdict: 'REAL',
+        confidence: 52.0, uploaded_at: '2026-01-03T00:00:00', review_status: 'confirmed',
       },
     ],
   });
 
   renderDashboard();
   expect(await screen.findByText('Auto-Approved')).toBeInTheDocument();
-  expect(screen.getByText('Pending Review')).toBeInTheDocument();
-  expect(screen.getByText('Approved')).toBeInTheDocument();
+  expect(screen.getByText('Confirmed')).toBeInTheDocument();
+  // The pending video row offers its own three real options, inline.
+  expect(screen.getByRole('button', { name: 'DEEPFAKE' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'FACESWAP' })).toBeInTheDocument();
 });

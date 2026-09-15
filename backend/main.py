@@ -52,23 +52,21 @@ if "uploads" in _inspector.get_table_names():
             conn.execute(text("ALTER TABLE uploads ADD COLUMN review_status VARCHAR"))
             conn.execute(text("UPDATE uploads SET review_status = 'auto_approved' WHERE review_status IS NULL"))
             conn.commit()
-    if "reviewed_by" not in existing_cols:
+    else:
+        # Earlier revision of this feature used an admin-approval queue with
+        # different status values — normalize any leftover rows to the
+        # current self-confirmation scheme so nothing gets silently stuck.
         with engine.connect() as conn:
-            conn.execute(text("ALTER TABLE uploads ADD COLUMN reviewed_by VARCHAR"))
+            conn.execute(text("UPDATE uploads SET review_status = 'needs_confirmation' WHERE review_status = 'needs_review'"))
+            conn.execute(text("UPDATE uploads SET review_status = 'confirmed' WHERE review_status IN ('approved', 'rejected')"))
             conn.commit()
-    if "reviewed_at" not in existing_cols:
+    if "original_verdict" not in existing_cols:
         with engine.connect() as conn:
-            conn.execute(text("ALTER TABLE uploads ADD COLUMN reviewed_at DATETIME"))
+            conn.execute(text("ALTER TABLE uploads ADD COLUMN original_verdict VARCHAR"))
             conn.commit()
-    if "review_note" not in existing_cols:
+    if "confirmed_at" not in existing_cols:
         with engine.connect() as conn:
-            conn.execute(text("ALTER TABLE uploads ADD COLUMN review_note VARCHAR"))
-            conn.commit()
-if "users" in _inspector.get_table_names():
-    existing_user_cols = {c["name"] for c in _inspector.get_columns("users")}
-    if "is_admin" not in existing_user_cols:
-        with engine.connect() as conn:
-            conn.execute(text("ALTER TABLE users ADD COLUMN is_admin BOOLEAN DEFAULT 0"))
+            conn.execute(text("ALTER TABLE uploads ADD COLUMN confirmed_at DATETIME"))
             conn.commit()
 
 app = FastAPI()
@@ -173,11 +171,23 @@ def apply_uncertainty(raw_verdict, confidence_pct):
     return raw_verdict if confidence_pct >= UNCERTAIN_THRESHOLD else "UNCERTAIN"
 
 def compute_review_status(verdict):
-    """UNCERTAIN verdicts go into the human-review queue instead of being
-    shown as a final answer — the model doesn't get the last word on the
-    cases it flagged as unsure itself. Standalone for the same reason as
-    apply_uncertainty: unit-testable without real model inference."""
-    return "needs_review" if verdict == "UNCERTAIN" else "auto_approved"
+    """UNCERTAIN verdicts wait for the uploader to say which it actually is,
+    instead of being shown as a final answer — the model doesn't get the
+    last word on the cases it flagged as unsure itself. Standalone for the
+    same reason as apply_uncertainty: unit-testable without real model
+    inference."""
+    return "needs_confirmation" if verdict == "UNCERTAIN" else "auto_approved"
+
+def verdict_options_for(media_type, detection_type):
+    """The set of verdicts a user can pick from to resolve an UNCERTAIN
+    result — matches the classes that check's model actually predicts, so
+    a confirmation can never introduce a category the model wasn't even
+    considering."""
+    if media_type == "image":
+        return ["REAL", "FAKE"]
+    if detection_type == "deepfake":
+        return ["REAL", "DEEPFAKE", "FACESWAP"]
+    return ["REAL", "AI-GENERATED"]
 
 # --- Grad-CAM + explanation ---
 def generate_heatmap(model, pil_image, predicted_class_index, save_path):
@@ -459,17 +469,11 @@ def signup(user: schemas.UserCreate, db: Session = Depends(get_db)):
     existing = db.query(models.User).filter(models.User.email == user.email).first()
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
-    admin_emails = {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()}
-    is_admin = user.email.strip().lower() in admin_emails
-    new_user = models.User(email=user.email, hashed_password=auth.hash_password(user.password), is_admin=is_admin)
+    new_user = models.User(email=user.email, hashed_password=auth.hash_password(user.password))
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
     return new_user
-
-@app.get("/me", response_model=schemas.UserOut)
-def get_me(current_user: models.User = Depends(auth.get_current_user)):
-    return current_user
 
 @app.post("/login", response_model=schemas.Token)
 def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
@@ -622,46 +626,33 @@ def submit_feedback(upload_id: int, feedback: str, db: Session = Depends(get_db)
     db.commit()
     return {"status": "ok"}
 
-REVIEW_DECISIONS = {"approved", "rejected"}
-
-def _to_admin_upload_out(upload):
-    """Builds the admin-facing view of an upload, adding who it belongs to
-    — the one field regular users never see their own value repeated back
-    for (they already know it's theirs)."""
-    data = schemas.UploadOut.model_validate(upload, from_attributes=True).model_dump()
-    data["uploader_email"] = upload.owner.email
-    return data
-
-@app.get("/admin/review-queue", response_model=list[schemas.AdminUploadOut])
-def get_review_queue(db: Session = Depends(get_db), admin: models.User = Depends(auth.get_current_admin)):
-    """Every analysis the model itself was unsure about (confidence below
-    UNCERTAIN_THRESHOLD), oldest first — the AI doesn't get the final say
-    on these, a human does."""
-    pending = (
-        db.query(models.Upload)
-        .filter(models.Upload.review_status == "needs_review")
-        .order_by(models.Upload.uploaded_at.asc())
-        .all()
-    )
-    return [_to_admin_upload_out(u) for u in pending]
-
-@app.post("/admin/review-queue/{upload_id}/decision", response_model=schemas.ReviewDecisionOut)
-def submit_review_decision(upload_id: int, payload: schemas.ReviewDecisionRequest,
-                            db: Session = Depends(get_db),
-                            admin: models.User = Depends(auth.get_current_admin)):
-    if payload.decision not in REVIEW_DECISIONS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid decision '{payload.decision}'. Must be one of: {', '.join(REVIEW_DECISIONS)}.",
-        )
-    record = db.query(models.Upload).filter(models.Upload.id == upload_id).first()
+@app.post("/my-uploads/{upload_id}/confirm", response_model=schemas.UploadOut)
+def confirm_verdict(upload_id: int, payload: schemas.ConfirmVerdictRequest,
+                     db: Session = Depends(get_db),
+                     current_user: models.User = Depends(auth.get_current_user)):
+    """Lets the uploader resolve their own UNCERTAIN result by picking which
+    it actually is — no admin in the loop. Only usable on that user's own
+    upload, only while it's still pending, and only with one of the options
+    that check's model actually predicts."""
+    record = db.query(models.Upload).filter(
+        models.Upload.id == upload_id, models.Upload.user_id == current_user.id
+    ).first()
     if not record:
         raise HTTPException(status_code=404, detail="Upload not found")
+    if record.review_status != "needs_confirmation":
+        raise HTTPException(status_code=400, detail="This analysis isn't awaiting confirmation.")
 
-    record.review_status = payload.decision
-    record.reviewed_by = admin.email
-    record.reviewed_at = datetime.utcnow()
-    record.review_note = payload.note
+    valid_options = verdict_options_for(record.media_type, record.detection_type)
+    if payload.verdict not in valid_options:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid verdict '{payload.verdict}'. Must be one of: {', '.join(valid_options)}.",
+        )
+
+    record.original_verdict = record.verdict
+    record.verdict = payload.verdict
+    record.review_status = "confirmed"
+    record.confirmed_at = datetime.utcnow()
     db.commit()
     db.refresh(record)
     return record

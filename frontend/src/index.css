@@ -263,12 +263,6 @@ body::before {
   margin-top: 6px;
 }
 
-.dashboard-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
 .card {
   background: var(--paper);
   border: 1.5px solid var(--ink);
@@ -430,17 +424,78 @@ body::before {
   text-transform: uppercase;
 }
 
-.review-pending-badge {
-  display: inline-flex;
-  align-items: center;
-  margin-top: 10px;
-  padding: 6px 12px;
+.confirm-prompt {
+  margin-top: 14px;
+  padding: 14px 16px;
   border: 1px dashed var(--amber);
+  max-width: 460px;
+}
+
+.confirm-prompt-label {
+  display: flex;
+  align-items: center;
   color: var(--amber);
-  font: 600 10px/1.4 var(--mono);
+  font: 600 10.5px/1.4 var(--mono);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  margin-bottom: 10px;
+}
+
+.confirm-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.confirm-option-btn {
+  padding: 8px 16px;
+  border: 1.5px solid var(--ink);
+  background: transparent;
+  color: var(--ink);
+  font: 600 10.5px/1 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.confirm-option-btn:hover:not(:disabled) {
+  transform: translate(-2px, -2px);
+  box-shadow: 4px 4px 0 var(--amber);
+}
+
+.confirm-option-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.confirm-options-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.confirm-option-btn-sm {
+  padding: 4px 9px;
+  border: 1px solid var(--line2);
+  background: transparent;
+  color: var(--ink2);
+  font: 600 9px/1 var(--mono);
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  width: fit-content;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.confirm-option-btn-sm:hover:not(:disabled) {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+.confirm-option-btn-sm:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.confirmed-note {
+  margin-top: 10px;
+  color: var(--ink2);
+  font: 500 10.5px/1.5 var(--mono);
+  max-width: 460px;
 }
 
 .review-status-plain {
@@ -691,6 +746,7 @@ tr:hover td { background: var(--paper2); }
 .badge.fake, .badge.deepfake, .badge.faceswap { color: var(--verm); }
 .badge.ai-generated { color: var(--amber); }
 .badge.uncertain { color: var(--ink2); border-style: dashed; }
+.badge.confirmed { color: var(--ink); border-style: solid; }
 
 .empty-state {
   text-align: center;
@@ -700,78 +756,6 @@ tr:hover td { background: var(--paper2); }
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-
-/* --- Human review queue (admin) --- */
-.review-list {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.review-item {
-  border: 1.5px solid var(--ink);
-  padding: 20px;
-}
-
-.review-item-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.review-thumb {
-  width: 110px;
-  height: 110px;
-  object-fit: cover;
-  border: 1px solid var(--line2);
-}
-
-.review-explanation {
-  color: var(--ink2);
-  font-size: 0.88rem;
-  line-height: 1.6;
-  margin-top: 14px;
-}
-
-.review-note-input {
-  width: 100%;
-  margin-top: 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--line2);
-  background: var(--paper);
-  color: var(--ink);
-  font: 500 12px/1.5 var(--mono);
-  resize: vertical;
-  min-height: 44px;
-}
-
-.review-actions {
-  display: flex;
-  gap: 10px;
-  margin-top: 14px;
-}
-
-.review-approve-btn, .review-reject-btn {
-  display: inline-flex;
-  align-items: center;
-  padding: 9px 16px;
-  border: 1.5px solid var(--ink);
-  background: transparent;
-  font: 600 10.5px/1 var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  cursor: pointer;
-  transition: transform 0.15s, box-shadow 0.15s;
-}
-
-.review-approve-btn { color: var(--green); border-color: var(--green); }
-.review-reject-btn { color: var(--verm); border-color: var(--verm); }
-
-.review-approve-btn:hover:not(:disabled) { transform: translate(-2px, -2px); box-shadow: 4px 4px 0 var(--green); }
-.review-reject-btn:hover:not(:disabled) { transform: translate(-2px, -2px); box-shadow: 4px 4px 0 var(--verm); }
-.review-approve-btn:disabled, .review-reject-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* --- Landing page --- */
 .landing-nav {
@@ -1258,11 +1242,29 @@ body:has(.dashboard-wrapper, .auth-wrapper, .landing-page, .transparency-page)::
 
 .dashboard-wrapper .confidence-text { color: var(--c-text-dim); }
 
-.dashboard-wrapper .review-pending-badge {
+.dashboard-wrapper .confirm-prompt { border-color: var(--c-amber); }
+.dashboard-wrapper .confirm-prompt-label { color: var(--c-amber); text-shadow: 0 0 10px rgba(255, 209, 102, 0.35); }
+
+.dashboard-wrapper .confirm-option-btn {
+  border-color: var(--c-line-bright);
+  color: var(--c-text);
+}
+
+.dashboard-wrapper .confirm-option-btn:hover:not(:disabled) {
+  box-shadow: 4px 4px 0 rgba(255, 209, 102, 0.3);
+}
+
+.dashboard-wrapper .confirm-option-btn-sm {
+  border-color: var(--c-line-bright);
+  color: var(--c-text-dim);
+}
+
+.dashboard-wrapper .confirm-option-btn-sm:hover:not(:disabled) {
   border-color: var(--c-amber);
   color: var(--c-amber);
-  text-shadow: 0 0 10px rgba(255, 209, 102, 0.35);
 }
+
+.dashboard-wrapper .confirmed-note { color: var(--c-text-dim); }
 
 .dashboard-wrapper .review-status-plain { color: var(--c-text-dim); }
 
@@ -1378,23 +1380,9 @@ body:has(.dashboard-wrapper, .auth-wrapper, .landing-page, .transparency-page)::
 .dashboard-wrapper .badge.fake, .dashboard-wrapper .badge.deepfake, .dashboard-wrapper .badge.faceswap { color: var(--c-red); }
 .dashboard-wrapper .badge.ai-generated { color: var(--c-amber); }
 .dashboard-wrapper .badge.uncertain { color: var(--c-text-dim); border-style: dashed; }
+.dashboard-wrapper .badge.confirmed { color: var(--c-text); border-style: solid; }
 
 .dashboard-wrapper .empty-state { color: var(--c-text-dim); }
-
-.dashboard-wrapper .review-item { border-color: var(--c-line-bright); background: var(--c-panel2); }
-.dashboard-wrapper .review-thumb { border-color: var(--c-line-bright); }
-.dashboard-wrapper .review-explanation { color: var(--c-text-dim); }
-
-.dashboard-wrapper .review-note-input {
-  background: var(--c-panel);
-  border-color: var(--c-line-bright);
-  color: var(--c-text);
-}
-
-.dashboard-wrapper .review-approve-btn { color: var(--c-green); border-color: var(--c-green); }
-.dashboard-wrapper .review-reject-btn { color: var(--c-red); border-color: var(--c-red); }
-.dashboard-wrapper .review-approve-btn:hover:not(:disabled) { box-shadow: 4px 4px 0 rgba(77, 255, 160, 0.35); }
-.dashboard-wrapper .review-reject-btn:hover:not(:disabled) { box-shadow: 4px 4px 0 rgba(255, 84, 104, 0.35); }
 
 @media (max-width: 720px) {
   .dashboard-wrapper .console-statusbar { flex-direction: column; align-items: flex-start; }

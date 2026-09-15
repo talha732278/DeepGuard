@@ -1,8 +1,7 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Link } from 'react-router-dom';
-import { Image as ImageIcon, Film, UploadCloud, LogOut, AlertTriangle, FileDown, Clock } from 'lucide-react';
-import { analyzeImage, analyzeVideo, getMyUploads, downloadReport, getMe, getErrorMessage } from '../api';
+import { Image as ImageIcon, Film, UploadCloud, LogOut, AlertTriangle, FileDown, HelpCircle } from 'lucide-react';
+import { analyzeImage, analyzeVideo, getMyUploads, downloadReport, confirmVerdict, getErrorMessage } from '../api';
 
 const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png'];
 const VIDEO_EXTENSIONS = ['mp4', 'mov', 'avi'];
@@ -17,7 +16,7 @@ function Dashboard({ onLogout }) {
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(false);
   const [downloadingId, setDownloadingId] = useState(null);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [confirmingId, setConfirmingId] = useState(null);
 
   const loadHistory = async () => {
     try {
@@ -26,10 +25,7 @@ function Dashboard({ onLogout }) {
     } catch (err) {}
   };
 
-  useEffect(() => {
-    loadHistory();
-    getMe().then((res) => setIsAdmin(!!res.data.is_admin)).catch(() => {});
-  }, []);
+  useEffect(() => { loadHistory(); }, []);
 
   const resetSelection = () => {
     setFile(null);
@@ -105,6 +101,19 @@ function Dashboard({ onLogout }) {
     setDownloadingId(null);
   };
 
+  const handleConfirmVerdict = async (id, verdict) => {
+    setConfirmingId(id);
+    setError('');
+    try {
+      const res = await confirmVerdict(id, verdict);
+      if (result && result.id === id) setResult(res.data);
+      loadHistory();
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not save your confirmation. Please try again.'));
+    }
+    setConfirmingId(null);
+  };
+
   const handleLogout = () => {
     localStorage.removeItem('token');
     onLogout();
@@ -143,18 +152,10 @@ function Dashboard({ onLogout }) {
 
   const sigLabel = (key) => key.replace('_', '-').toUpperCase();
 
-  const reviewStatusBadgeClass = (status) => {
-    if (status === 'needs_review') return 'uncertain';
-    if (status === 'approved') return 'real';
-    if (status === 'rejected') return 'fake';
-    return '';
-  };
-
-  const reviewStatusLabel = (status) => {
-    if (status === 'needs_review') return 'Pending Review';
-    if (status === 'approved') return 'Approved';
-    if (status === 'rejected') return 'Rejected';
-    return 'Auto-Approved';
+  const verdictOptionsFor = (item) => {
+    if (item.media_type === 'image') return ['REAL', 'FAKE'];
+    if (item.detection_type === 'ai_generated') return ['REAL', 'AI-GENERATED'];
+    return ['REAL', 'DEEPFAKE', 'FACESWAP'];
   };
 
   const timelineBucket = (pct) => {
@@ -193,12 +194,9 @@ function Dashboard({ onLogout }) {
           <h1>DeepGuard</h1>
           <div className="tagline">Detect AI-generated images and videos</div>
         </div>
-        <div className="dashboard-header-actions">
-          {isAdmin && <Link to="/review" className="logout-btn">Review Queue</Link>}
-          <button className="logout-btn" onClick={handleLogout}>
-            <LogOut size={14} style={{ verticalAlign: -2, marginRight: 6 }} />Log Out
-          </button>
-        </div>
+        <button className="logout-btn" onClick={handleLogout}>
+          <LogOut size={14} style={{ verticalAlign: -2, marginRight: 6 }} />Log Out
+        </button>
       </motion.div>
 
       <motion.div
@@ -298,10 +296,30 @@ function Dashboard({ onLogout }) {
                   <div className="result-check-label">{detectionLabel(result)}</div>
                   <div className={`verdict-badge ${badgeClass(result.verdict)}`}>{result.verdict}</div>
                   <div className="confidence-text">Confidence {result.confidence.toFixed(1)}%</div>
-                  {result.review_status === 'needs_review' && (
-                    <div className="review-pending-badge">
-                      <Clock size={12} style={{ verticalAlign: -2, marginRight: 6 }} />
-                      Flagged for human review — this verdict isn't final yet
+                  {result.review_status === 'needs_confirmation' && (
+                    <div className="confirm-prompt">
+                      <div className="confirm-prompt-label">
+                        <HelpCircle size={12} style={{ verticalAlign: -2, marginRight: 6 }} />
+                        The model wasn't confident enough to call this one — which is it, really?
+                      </div>
+                      <div className="confirm-options">
+                        {verdictOptionsFor(result).map((opt) => (
+                          <button
+                            key={opt}
+                            type="button"
+                            className="confirm-option-btn"
+                            onClick={() => handleConfirmVerdict(result.id, opt)}
+                            disabled={confirmingId === result.id}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {result.review_status === 'confirmed' && result.original_verdict && (
+                    <div className="confirmed-note">
+                      The model originally flagged this UNCERTAIN — you confirmed it as {result.verdict}.
                     </div>
                   )}
                   <button
@@ -441,9 +459,23 @@ function Dashboard({ onLogout }) {
                   <td><span className={`badge ${badgeClass(item.verdict)}`}>{item.verdict}</span></td>
                   <td>{item.confidence.toFixed(1)}%</td>
                   <td>
-                    {item.review_status && item.review_status !== 'auto_approved' ? (
-                      <span className={`badge ${reviewStatusBadgeClass(item.review_status)}`}>
-                        {reviewStatusLabel(item.review_status)}
+                    {item.review_status === 'needs_confirmation' ? (
+                      <div className="confirm-options-inline">
+                        {verdictOptionsFor(item).map((opt) => (
+                          <button
+                            key={opt}
+                            type="button"
+                            className="confirm-option-btn-sm"
+                            onClick={() => handleConfirmVerdict(item.id, opt)}
+                            disabled={confirmingId === item.id}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                    ) : item.review_status === 'confirmed' ? (
+                      <span className="badge confirmed" title="Confirmed by you after the model flagged it UNCERTAIN">
+                        Confirmed
                       </span>
                     ) : (
                       <span className="review-status-plain">Auto-Approved</span>
