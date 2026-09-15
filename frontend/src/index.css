@@ -414,6 +414,7 @@ body::before {
 .verdict-badge.real { color: var(--green); }
 .verdict-badge.fake, .verdict-badge.deepfake, .verdict-badge.faceswap { color: var(--verm); }
 .verdict-badge.ai-generated { color: var(--amber); }
+.verdict-badge.uncertain { color: var(--ink2); }
 
 .confidence-text {
   font: 600 11px/1 var(--mono);
@@ -538,6 +539,7 @@ tr:hover td { background: var(--paper2); }
 .badge.real { color: var(--green); }
 .badge.fake, .badge.deepfake, .badge.faceswap { color: var(--verm); }
 .badge.ai-generated { color: var(--amber); }
+.badge.uncertain { color: var(--ink2); border-style: dashed; }
 
 .empty-state {
   text-align: center;
@@ -1029,6 +1031,7 @@ body:has(.dashboard-wrapper, .auth-wrapper, .landing-page, .transparency-page)::
 .dashboard-wrapper .verdict-badge.deepfake,
 .dashboard-wrapper .verdict-badge.faceswap { color: var(--c-red); text-shadow: 0 0 16px rgba(255, 84, 104, 0.45); }
 .dashboard-wrapper .verdict-badge.ai-generated { color: var(--c-amber); text-shadow: 0 0 16px rgba(255, 209, 102, 0.45); }
+.dashboard-wrapper .verdict-badge.uncertain { color: var(--c-text-dim); text-shadow: none; }
 
 .dashboard-wrapper .confidence-text { color: var(--c-text-dim); }
 
@@ -1098,6 +1101,7 @@ body:has(.dashboard-wrapper, .auth-wrapper, .landing-page, .transparency-page)::
 .dashboard-wrapper .badge.real { color: var(--c-green); }
 .dashboard-wrapper .badge.fake, .dashboard-wrapper .badge.deepfake, .dashboard-wrapper .badge.faceswap { color: var(--c-red); }
 .dashboard-wrapper .badge.ai-generated { color: var(--c-amber); }
+.dashboard-wrapper .badge.uncertain { color: var(--c-text-dim); border-style: dashed; }
 
 .dashboard-wrapper .empty-state { color: var(--c-text-dim); }
 

@@ -152,6 +152,28 @@ diversity (Celeb-DF++ for face-swap, GenVidBench/AVGen-Bench for
 AI-generated video) — deferred to a more capable machine than this one;
 DF26 itself cannot be used for that, by license.
 
+## Confidence-aware verdicts (2026-09-15)
+
+All three production endpoints (`predict_image`, `analyze_deepfake`,
+`analyze_ai_generated_video`) now route their final verdict through a
+shared `apply_uncertainty()` check: below **60% confidence**, the
+displayed verdict becomes `UNCERTAIN` instead of a forced REAL/FAKE (or
+DEEPFAKE/FACESWAP/AI-GENERATED) call. The underlying `class_scores` are
+unchanged — the user still sees the exact probability breakdown that
+produced the uncertain call, and Grad-CAM heatmap generation still uses
+the model's actual top class internally (`raw_verdict`), only the
+*displayed* verdict text changes.
+
+One flat threshold across every model (2-class and the 3-class GRU alike)
+rather than a per-model figure, to keep the rule simple and explainable
+in a viva rather than tuned per-checkpoint. The DF26 results above are
+exactly why this exists: a model can be confidently wrong or barely-better-
+than-chance, and forcing a binary label either way misrepresents that.
+Unit-tested directly (`test_apply_uncertainty_*` in `backend/tests/test_api.py`)
+rather than relying on crafting a real ambiguous image/video, since the
+threshold logic itself is what needs proving, independent of any specific
+model's output on a given day.
+
 ## Known data issues found during this audit
 
 - `video_frames_v2_clean` and `video_frames_synthetic_clean` (the proper,

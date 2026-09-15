@@ -120,6 +120,19 @@ transform = transforms.Compose([
 
 MANIPULATION_CLASSES = ["deepfake", "faceswap", "real"]
 
+# Below this confidence, we say so instead of forcing a verdict — a
+# forced call at, say, 52% confidence reads as certain when it isn't.
+# One flat threshold across all models (2-class and 3-class alike) rather
+# than a per-model figure, to keep the rule simple and explainable.
+UNCERTAIN_THRESHOLD = 60.0
+
+def apply_uncertainty(raw_verdict, confidence_pct):
+    """confidence_pct is 0-100, on the same scale returned to the client.
+    Returns raw_verdict unchanged if confident enough, otherwise the
+    honest "UNCERTAIN" label. Kept as a standalone function so the
+    threshold rule itself is unit-testable without real model inference."""
+    return raw_verdict if confidence_pct >= UNCERTAIN_THRESHOLD else "UNCERTAIN"
+
 # --- Grad-CAM + explanation ---
 def generate_heatmap(model, pil_image, predicted_class_index, save_path):
     img_resized = pil_image.resize((224, 224))
@@ -162,6 +175,11 @@ def build_explanation(verdict, heatmap_info):
         "lower-right": "the lower-right area of the frame",
     }
 
+    if verdict == "UNCERTAIN":
+        return (f"The model's confidence was too low to call this confidently real or fake. "
+                f"Its attention centered on {region_map[region]}, but the signal there wasn't "
+                f"strong enough in either direction — treat this as inconclusive rather than "
+                f"a negative result.")
     if verdict in ("FAKE", "DEEPFAKE", "FACESWAP", "AI-GENERATED"):
         strength = "strong" if intensity > 0.4 else "moderate" if intensity > 0.2 else "subtle"
         return (f"The model's decision was most influenced by {region_map[region]}, "
@@ -177,10 +195,11 @@ def predict_image(model, pil_image):
     with torch.no_grad():
         probs = torch.softmax(model(tensor), dim=1)[0]
     fake_score = probs[0].item()
-    verdict = "FAKE" if fake_score > 0.5 else "REAL"
-    confidence = fake_score if verdict == "FAKE" else (1 - fake_score)
+    raw_verdict = "FAKE" if fake_score > 0.5 else "REAL"
+    confidence = (fake_score if raw_verdict == "FAKE" else (1 - fake_score)) * 100
+    verdict = apply_uncertainty(raw_verdict, confidence)
     class_scores = {"fake": round(fake_score * 100, 2), "real": round((1 - fake_score) * 100, 2)}
-    return verdict, confidence * 100, class_scores
+    return verdict, confidence, class_scores, raw_verdict
 
 def extract_frames_from_video(path, max_frames=10):
     """Sample up to max_frames evenly across the WHOLE video, not just its
@@ -252,7 +271,8 @@ def analyze_deepfake(frames, filename):
     manip_avg = {c: gru_probs[i].item() for i, c in enumerate(MANIPULATION_CLASSES)}
     manip_verdict = max(manip_avg, key=manip_avg.get)
     manip_confidence = manip_avg[manip_verdict] * 100
-    final_verdict = "REAL" if manip_verdict == "real" else manip_verdict.upper()
+    raw_verdict = "REAL" if manip_verdict == "real" else manip_verdict.upper()
+    final_verdict = apply_uncertainty(raw_verdict, manip_confidence)
     class_index = MANIPULATION_CLASSES.index(manip_verdict)
 
     worst_idx = manip_scores[manip_verdict].index(max(manip_scores[manip_verdict]))
@@ -282,8 +302,9 @@ def analyze_ai_generated_video(frames, filename):
             synth_scores.append(probs[0].item())
     synth_avg = float(np.median(synth_scores))
     is_synthetic = synth_avg > 0.5
-    final_verdict = "AI-GENERATED" if is_synthetic else "REAL"
+    raw_verdict = "AI-GENERATED" if is_synthetic else "REAL"
     final_confidence = (synth_avg if is_synthetic else (1 - synth_avg)) * 100
+    final_verdict = apply_uncertainty(raw_verdict, final_confidence)
     class_index = 0  # "fake"/synthetic class index in this 2-class model
 
     worst_idx = synth_scores.index(max(synth_scores))
@@ -345,9 +366,9 @@ def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(g
     if image_model is None:
         raise HTTPException(status_code=503, detail="The image detection model is not available on this server.")
 
-    verdict, confidence, class_scores = predict_image(image_model, pil_image)
+    verdict, confidence, class_scores, raw_verdict = predict_image(image_model, pil_image)
 
-    predicted_class_index = 0 if verdict == "FAKE" else 1
+    predicted_class_index = 0 if raw_verdict == "FAKE" else 1
     heatmap_filename = f"heatmap_{file.filename}.jpg"
     heatmap_path = os.path.join(UPLOAD_DIR, heatmap_filename)
     heatmap_info = generate_heatmap(image_model, pil_image, predicted_class_index, heatmap_path)

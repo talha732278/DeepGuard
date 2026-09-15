@@ -82,6 +82,33 @@ test('a matching file enables Analyze, and a successful scan renders the real ve
   expect(analyzeImage).toHaveBeenCalledTimes(1);
 });
 
+test('a low-confidence scan renders as UNCERTAIN rather than a forced verdict', async () => {
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 4,
+      media_type: 'image',
+      detection_type: 'ai_generated',
+      verdict: 'UNCERTAIN',
+      confidence: 54.0,
+      class_scores: { fake: 54.0, real: 46.0 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Inconclusive test explanation.',
+    },
+  });
+
+  render(<Dashboard onLogout={jest.fn()} />);
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  const badge = await screen.findByText('UNCERTAIN', { selector: '.verdict-badge' });
+  expect(badge).toBeInTheDocument();
+  expect(badge).toHaveClass('uncertain');
+  expect(screen.getByText(/Confidence 54.0%/)).toBeInTheDocument();
+});
+
 test('a failed scan shows the real backend error, not a generic message', async () => {
   analyzeImage.mockRejectedValueOnce({
     response: { data: { detail: "This doesn't look like a valid image file. Please upload a JPG or PNG image." } },

@@ -94,6 +94,7 @@ function Dashboard({ onLogout }) {
     if (v === 'faceswap') return 'faceswap';
     if (v === 'ai-generated') return 'ai-generated';
     if (v === 'fake') return 'fake';
+    if (v === 'uncertain') return 'uncertain';
     return '';
   };
 

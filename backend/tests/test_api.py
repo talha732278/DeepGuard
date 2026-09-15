@@ -9,7 +9,7 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 
-from main import app
+from main import app, apply_uncertainty, UNCERTAIN_THRESHOLD
 
 client = TestClient(app)
 
@@ -222,3 +222,17 @@ def test_model_transparency_is_public():
     assert "in_distribution" in data
     assert "df26_cross_generator" in data
     assert data["df26_cross_generator"]["models"]["deepfake_faceswap"]["macro_avg_roc_auc_pct"] < 55
+
+
+# ---------- confidence-aware verdicts ----------
+
+def test_apply_uncertainty_below_threshold_becomes_uncertain():
+    assert apply_uncertainty("FAKE", UNCERTAIN_THRESHOLD - 0.01) == "UNCERTAIN"
+    assert apply_uncertainty("REAL", 50.0) == "UNCERTAIN"
+    assert apply_uncertainty("DEEPFAKE", 33.3) == "UNCERTAIN"
+
+
+def test_apply_uncertainty_at_or_above_threshold_keeps_raw_verdict():
+    assert apply_uncertainty("FAKE", UNCERTAIN_THRESHOLD) == "FAKE"
+    assert apply_uncertainty("REAL", 99.9) == "REAL"
+    assert apply_uncertainty("AI-GENERATED", 100.0) == "AI-GENERATED"

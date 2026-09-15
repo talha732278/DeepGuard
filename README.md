@@ -27,6 +27,7 @@ The frontend makes you pick a category explicitly — it won't guess, and it won
 3. **Real inference** — the FastAPI backend validates the file is genuinely the type it claims to be (never trusts the client), then runs the actual PyTorch model:
    - Video verdicts for deepfake/face-swap come from a **temporal GRU** sitting on top of per-frame CNN features — it sees the whole sampled frame sequence at once, not just an average of independent per-frame guesses (this measurably beat naive averaging: 92.00% → 93.50%, see `MODEL_CARD.md`)
    - A **Grad-CAM heatmap** is generated on the most relevant frame, highlighting the region that most influenced the decision
+   - Below 60% confidence, the verdict is reported as **UNCERTAIN** rather than forced to REAL/FAKE — a 52%-confidence call isn't meaningfully different from a coin flip, and saying so is more honest than picking a side
 4. **Result** — verdict, confidence, a per-class probability breakdown, the heatmap, and a plain-language explanation, all saved to your account history
 
 ## Tech stack
