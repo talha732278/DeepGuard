@@ -152,27 +152,80 @@ diversity (Celeb-DF++ for face-swap, GenVidBench/AVGen-Bench for
 AI-generated video) — deferred to a more capable machine than this one;
 DF26 itself cannot be used for that, by license.
 
-## Confidence-aware verdicts (2026-09-15)
+## Confidence-aware verdicts (2026-09-15, replaced 2026-09-17)
 
 All three production endpoints (`predict_image`, `analyze_deepfake`,
-`analyze_ai_generated_video`) now route their final verdict through a
-shared `apply_uncertainty()` check: below **60% confidence**, the
-displayed verdict becomes `UNCERTAIN` instead of a forced REAL/FAKE (or
-DEEPFAKE/FACESWAP/AI-GENERATED) call. The underlying `class_scores` are
-unchanged — the user still sees the exact probability breakdown that
-produced the uncertain call, and Grad-CAM heatmap generation still uses
-the model's actual top class internally (`raw_verdict`), only the
-*displayed* verdict text changes.
+`analyze_ai_generated_video`) originally routed their final verdict
+through a shared `apply_uncertainty()` check: below **60% confidence**,
+the displayed verdict became `UNCERTAIN` instead of a forced REAL/FAKE
+(or DEEPFAKE/FACESWAP/AI-GENERATED) call. The DF26 results above were
+exactly why this existed: a model can be confidently wrong or
+barely-better-than-chance, and forcing a binary label either way
+misrepresents that.
 
-One flat threshold across every model (2-class and the 3-class GRU alike)
-rather than a per-model figure, to keep the rule simple and explainable
-in a viva rather than tuned per-checkpoint. The DF26 results above are
-exactly why this exists: a model can be confidently wrong or barely-better-
-than-chance, and forcing a binary label either way misrepresents that.
-Unit-tested directly (`test_apply_uncertainty_*` in `backend/tests/test_api.py`)
-rather than relying on crafting a real ambiguous image/video, since the
-threshold logic itself is what needs proving, independent of any specific
-model's output on a given day.
+**This was replaced on 2026-09-17** with a quality-based check instead
+(`assess_image_quality` / `assess_video_quality`): `UNCERTAIN` is now
+reserved for input the model genuinely couldn't get a usable look at —
+too blurry (Laplacian-variance edge detection), too small, or
+effectively blank (near-zero pixel variance) — not for low model
+confidence. Every other case now shows the model's real best call, even
+when its own confidence is close to a coin flip; the exact confidence %
+and `class_scores` breakdown are shown alongside it so the user can judge
+that for themselves rather than have it hidden behind a hedge.
+
+**Known trade-off, by explicit product decision:** this means a video
+scored against an unseen generator it was never trained on (see the DF26
+cross-generator numbers above, macro ROC-AUC ~50 — a coin flip) will now
+get a confident-looking DEEPFAKE/AI-GENERATED/REAL label rather than
+`UNCERTAIN`, even though the model has no real signal in that case. The
+confidence % is still shown next to the verdict and stays low/noisy on
+those cases, so the information isn't hidden — but it's no longer
+surfaced as its own honest label the way it was under the old threshold.
+Unit-tested in `backend/tests/test_api.py` (`test_assess_image_quality_*`,
+`test_assess_video_quality_*`), calibrated against real Laplacian-variance
+and pixel-stddev measurements taken from this repo's own sample image and
+FaceForensics video frames (see comments above `BLUR_VARIANCE_THRESHOLD`
+in `backend/main.py`), not arbitrary numbers.
+
+## Face-presence gate for the deepfake/face-swap check (2026-09-17)
+
+`manipulation_model`/`temporal_gru` were trained exclusively on
+FaceForensics — human face-swap videos. Nothing previously stopped a user
+from picking the "Deepfake/Face-Swap" category on a video with no face at
+all (an animal, a landscape); the model would still run and, after the
+confidence-threshold removal above, would now confidently label it
+REAL/DEEPFAKE/FACESWAP with literally no relevant signal behind the call.
+
+Fixed by extending `assess_video_quality()` with an optional
+`require_face` check, wired into `analyze_deepfake` only (not
+`analyze_ai_generated_video` or `predict_image` — see "No face
+cropping/alignment" at the top of this doc: those two aren't face-centric
+models, so this doesn't apply to them). A video is flagged `UNCERTAIN`
+("no face visible") when a face isn't detected in at least a third of its
+sampled frames — high enough to tolerate a face briefly turning away or
+leaving frame, low enough to catch content that was never about a face to
+begin with.
+
+Face detection uses `cv2.FaceDetectorYN` (YuNet, ONNX,
+`backend/data/face_detection_yunet_2023mar.onnx`, ~230KB, from the
+official OpenCV Zoo) — **not** `cv2.CascadeClassifier`/Haar cascades,
+which were tried first and don't work in this environment: the installed
+`opencv-python==5.0.0.93` neither exposes `CascadeClassifier` in its
+Python bindings nor ships any bundled cascade XML files, confirmed by
+testing rather than assumed. Loaded defensively at startup, same pattern
+as every checkpoint in this file — `face_detector` is `None` (with a
+startup warning) rather than crashing if the ONNX file is ever missing,
+and the face-presence check is simply skipped (not treated as "no face
+found") in that case.
+
+Verified against real data, not just unit tests: a real bird photo from
+this repo's own `sample_data/real/` correctly detects zero faces; the same
+real FaceForensics frames used elsewhere in this doc correctly detect one
+face each. End-to-end through the live `/analyze/video` endpoint: a
+synthetic video built from that bird photo returned `UNCERTAIN` ("no face
+visible") despite the model itself reporting 72% confidence on its raw
+guess; the same real FaceSwap clip used throughout this doc still returned
+its normal `FACESWAP` verdict at 77% confidence, unaffected.
 
 ## Known data issues found during this audit
 

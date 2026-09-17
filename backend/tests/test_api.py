@@ -8,15 +8,19 @@ import hashlib
 import os
 import shutil
 import subprocess
+from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image, ImageFilter
 
 import models
 from database import SessionLocal
 from main import (
-    app, apply_uncertainty, UNCERTAIN_THRESHOLD, compute_review_status, verdict_options_for,
+    app, assess_image_quality, assess_video_quality, compute_review_status, verdict_options_for,
     extract_video_metadata, extract_video_creation_metadata, extract_c2pa_provenance,
+    extract_frames_from_video, face_detector, _has_face, compute_user_stats,
 )
 from report import _timeline_label, _format_timestamp, _build_timeline_segments, _format_timeline_summary
 
@@ -24,6 +28,7 @@ client = TestClient(app)
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SAMPLE_IMAGE = os.path.join(PROJECT_ROOT, "sample_data", "fake", "fake_10.jpg")
+BIRD_PHOTO = os.path.join(PROJECT_ROOT, "sample_data", "real", "real_5000.jpg")
 DEEPFAKE_VIDEO = os.path.join(
     PROJECT_ROOT, "video_datasets", "FaceForensics", "manipulated_sequences",
     "FaceSwap", "c23", "videos", "004_982.mp4",
@@ -36,6 +41,7 @@ AI_GENERATED_VIDEO = os.path.join(
     PROJECT_ROOT, "video_datasets", "DeepAction", "fake", "BDAnimateDiffLightning_12_e.mp4",
 )
 IMAGE_CHECKPOINT = os.path.join(PROJECT_ROOT, "checkpoints", "best_model.pth")
+needs_face_detector = pytest.mark.skipif(face_detector is None, reason="face detector model not present on this machine")
 
 
 def _make_image_with_exif(path):
@@ -306,6 +312,23 @@ def test_analyze_image_rejects_non_image_file():
     assert "valid image" in resp.json()["detail"].lower()
 
 
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_analyze_image_accepts_webp(tmp_path):
+    """WEBP is a real, currently-accepted format (see IMAGE_EXTENSIONS in
+    Dashboard.js) — this proves the backend genuinely decodes it end to
+    end, not just that Pillow can round-trip it in isolation."""
+    webp_path = tmp_path / "sample.webp"
+    Image.open(SAMPLE_IMAGE).convert("RGB").save(webp_path, format="WEBP")
+    _, headers = _signup_and_login("webp")
+    with open(webp_path, "rb") as f:
+        resp = client.post(
+            "/analyze/image", headers=headers,
+            files={"file": ("sample.webp", f, "image/webp")},
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["verdict"] in ("FAKE", "REAL")
+
+
 # ---------- real video analysis ----------
 
 @pytest.mark.skipif(not os.path.exists(DEEPFAKE_VIDEO), reason="sample video not present on this machine")
@@ -401,6 +424,31 @@ def test_analyze_video_rejects_non_video_file():
     assert "valid video" in resp.json()["detail"].lower()
 
 
+@pytest.mark.skipif(
+    not os.path.exists(DEEPFAKE_VIDEO) or not shutil.which("ffmpeg"),
+    reason="sample video or ffmpeg not available on this machine",
+)
+def test_analyze_video_accepts_webm(tmp_path):
+    """WEBM is a real, currently-accepted format (see VIDEO_EXTENSIONS in
+    Dashboard.js). Built via a real ffmpeg transcode (VP8 in a WebM
+    container) rather than a hand-crafted file, so this proves cv2 (via its
+    bundled ffmpeg backend) genuinely decodes it end to end."""
+    fixture = tmp_path / "sample.webm"
+    subprocess.run(
+        ["ffmpeg", "-y", "-i", DEEPFAKE_VIDEO, "-t", "2", "-c:v", "libvpx", "-b:v", "1M", str(fixture)],
+        check=True, capture_output=True,
+    )
+    _, headers = _signup_and_login("webm")
+    with open(fixture, "rb") as f:
+        resp = client.post(
+            "/analyze/video", headers=headers,
+            files={"file": ("sample.webm", f, "video/webm")},
+            data={"detection_type": "deepfake"},
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["verdict"] in ("REAL", "DEEPFAKE", "FACESWAP", "UNCERTAIN")
+
+
 # ---------- history ----------
 
 @pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
@@ -437,6 +485,147 @@ def test_my_uploads_isolated_per_user():
     assert len(resp_b.json()) == 0
 
 
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_my_uploads_includes_filename_derived_from_file_path():
+    """filename isn't a stored column — models.Upload.filename is a
+    @property derived from file_path — this proves it actually reaches
+    the API response, not just that the property exists in isolation."""
+    _, headers = _signup_and_login("filename")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        client.post("/analyze/image", headers=headers, files={"file": ("fake_10.jpg", f, "image/jpeg")})
+    resp = client.get("/my-uploads", headers=headers)
+    assert resp.status_code == 200
+    assert resp.json()[0]["filename"] == "fake_10.jpg"
+
+
+# ---------- profile stats (Tier A dashboard card) ----------
+
+def _fake_upload(**kwargs):
+    defaults = dict(
+        media_type="image", detection_type=None, verdict="REAL", confidence=90.0,
+        file_path="uploads/test.jpg", file_hash="abc123", file_metadata=None,
+        provenance=None, review_status="auto_approved", uploaded_at=datetime(2026, 9, 1, 12, 0, 0),
+    )
+    defaults.update(kwargs)
+    return SimpleNamespace(**defaults)
+
+
+def _fake_user(email="user@example.com", created_at=datetime(2026, 1, 1)):
+    return SimpleNamespace(email=email, created_at=created_at)
+
+
+def test_compute_user_stats_totals_and_media_split():
+    uploads = [
+        _fake_upload(media_type="image", verdict="REAL"),
+        _fake_upload(media_type="image", verdict="FAKE"),
+        _fake_upload(media_type="video", detection_type="deepfake", verdict="DEEPFAKE"),
+        _fake_upload(media_type="video", detection_type="ai_generated", verdict="AI-GENERATED"),
+    ]
+    stats = compute_user_stats(_fake_user(), uploads)
+    assert stats["total_scans"] == 4
+    assert stats["images_checked"] == 2
+    assert stats["videos_checked"] == 2
+    assert stats["video_checks_by_type"] == {"deepfake": 1, "ai_generated": 1}
+
+
+def test_compute_user_stats_verdict_breakdown_split_by_category():
+    """The whole point of this split — a deepfake FACESWAP verdict must
+    never get lumped in with an image FAKE verdict, they mean different
+    things and come from different models."""
+    uploads = [
+        _fake_upload(media_type="image", verdict="REAL"),
+        _fake_upload(media_type="image", verdict="REAL"),
+        _fake_upload(media_type="image", verdict="FAKE"),
+        _fake_upload(media_type="video", detection_type="deepfake", verdict="FACESWAP"),
+        _fake_upload(media_type="video", detection_type="ai_generated", verdict="REAL"),
+    ]
+    stats = compute_user_stats(_fake_user(), uploads)
+    assert stats["verdict_breakdown"]["image"] == {"REAL": 2, "FAKE": 1}
+    assert stats["verdict_breakdown"]["deepfake_faceswap"] == {"FACESWAP": 1}
+    assert stats["verdict_breakdown"]["ai_generated_video"] == {"REAL": 1}
+
+
+def test_compute_user_stats_trust_signals_and_average_confidence():
+    uploads = [
+        _fake_upload(confidence=80.0, file_metadata={"camera_make": "Apple"}, provenance=None, review_status="auto_approved"),
+        _fake_upload(confidence=90.0, file_metadata=None, provenance={"present": True}, review_status="confirmed"),
+        _fake_upload(confidence=70.0, file_metadata=None, provenance=None, review_status="auto_approved"),
+    ]
+    stats = compute_user_stats(_fake_user(), uploads)
+    assert stats["uploads_with_exif"] == 1
+    assert stats["uploads_with_c2pa"] == 1
+    assert stats["self_confirmed_count"] == 1
+    assert stats["average_confidence"] == 80.0
+
+
+def test_compute_user_stats_format_breakdown_and_most_common():
+    uploads = [
+        _fake_upload(file_path="uploads/a.jpg"),
+        _fake_upload(file_path="uploads/b.jpg"),
+        _fake_upload(file_path="uploads/c.mp4"),
+    ]
+    stats = compute_user_stats(_fake_user(), uploads)
+    assert stats["format_breakdown"] == {"jpg": 2, "mp4": 1}
+    assert stats["most_common_format"] == "jpg"
+
+
+def test_compute_user_stats_flags_duplicate_files_by_hash():
+    uploads = [
+        _fake_upload(file_hash="same-hash"),
+        _fake_upload(file_hash="same-hash"),
+        _fake_upload(file_hash="different-hash"),
+    ]
+    stats = compute_user_stats(_fake_user(), uploads)
+    assert stats["duplicate_files"] == [{"file_hash": "same-hash", "count": 2}]
+
+
+def test_compute_user_stats_scans_over_time_grouped_by_day():
+    uploads = [
+        _fake_upload(uploaded_at=datetime(2026, 9, 1, 8, 0)),
+        _fake_upload(uploaded_at=datetime(2026, 9, 1, 20, 0)),
+        _fake_upload(uploaded_at=datetime(2026, 9, 2, 9, 0)),
+    ]
+    stats = compute_user_stats(_fake_user(), uploads)
+    assert stats["scans_over_time"] == [
+        {"date": "2026-09-01", "count": 2},
+        {"date": "2026-09-02", "count": 1},
+    ]
+
+
+def test_compute_user_stats_handles_empty_history():
+    """A brand-new user with zero uploads shouldn't crash the endpoint —
+    no divide-by-zero on the average, no exceptions on empty groupings."""
+    stats = compute_user_stats(_fake_user(), [])
+    assert stats["total_scans"] == 0
+    assert stats["average_confidence"] is None
+    assert stats["most_common_format"] is None
+    assert stats["duplicate_files"] == []
+    assert stats["scans_over_time"] == []
+
+
+def test_my_stats_requires_auth():
+    resp = client.get("/me/stats")
+    assert resp.status_code == 401
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_my_stats_endpoint_reflects_a_real_upload():
+    _, headers = _signup_and_login("stats")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        client.post("/analyze/image", headers=headers, files={"file": ("fake_10.jpg", f, "image/jpeg")})
+    resp = client.get("/me/stats", headers=headers)
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["total_scans"] == 1
+    assert data["images_checked"] == 1
+    assert data["videos_checked"] == 0
+    assert data["format_breakdown"] == {"jpg": 1}
+    assert data["most_common_format"] == "jpg"
+    assert data["verdict_breakdown"]["image"] in ({"REAL": 1}, {"FAKE": 1})
+    assert "email" in data and data["email"]
+    assert "member_since" in data
+
+
 # ---------- model transparency ----------
 
 def test_model_transparency_is_public():
@@ -448,18 +637,111 @@ def test_model_transparency_is_public():
     assert data["df26_cross_generator"]["models"]["deepfake_faceswap"]["macro_avg_roc_auc_pct"] < 55
 
 
-# ---------- confidence-aware verdicts ----------
+# ---------- quality-gated (not confidence-gated) uncertainty ----------
 
-def test_apply_uncertainty_below_threshold_becomes_uncertain():
-    assert apply_uncertainty("FAKE", UNCERTAIN_THRESHOLD - 0.01) == "UNCERTAIN"
-    assert apply_uncertainty("REAL", 50.0) == "UNCERTAIN"
-    assert apply_uncertainty("DEEPFAKE", 33.3) == "UNCERTAIN"
+def _sharp_frame():
+    """A frame guaranteed to pass assess_image_quality regardless of
+    whether the real sample dataset is present on this machine: random
+    noise has genuine high-frequency detail (high Laplacian variance) and
+    real pixel variance (not flat like a solid Image.new(...) fill, which
+    would itself read as blank)."""
+    if os.path.exists(SAMPLE_IMAGE):
+        return Image.open(SAMPLE_IMAGE)
+    import numpy as np
+    rng = np.random.default_rng(0)
+    noise = rng.integers(0, 256, (300, 300, 3), dtype="uint8")
+    return Image.fromarray(noise, "RGB")
 
 
-def test_apply_uncertainty_at_or_above_threshold_keeps_raw_verdict():
-    assert apply_uncertainty("FAKE", UNCERTAIN_THRESHOLD) == "FAKE"
-    assert apply_uncertainty("REAL", 99.9) == "REAL"
-    assert apply_uncertainty("AI-GENERATED", 100.0) == "AI-GENERATED"
+def test_assess_image_quality_flags_too_small_image():
+    tiny = Image.new("RGB", (20, 20), color=(120, 80, 40))
+    assert assess_image_quality(tiny) == "too small to analyze reliably"
+
+
+def test_assess_image_quality_flags_blank_image():
+    blank = Image.new("RGB", (300, 300), color=(30, 30, 30))
+    assert assess_image_quality(blank) == "too blank to make anything out"
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_assess_image_quality_flags_blurry_image():
+    sharp = Image.open(SAMPLE_IMAGE)
+    blurred = sharp.filter(ImageFilter.GaussianBlur(radius=8))
+    assert assess_image_quality(blurred) == "too blurry to analyze reliably"
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_assess_image_quality_passes_a_real_sharp_image():
+    assert assess_image_quality(Image.open(SAMPLE_IMAGE)) is None
+
+
+def test_assess_video_quality_passes_when_frames_are_fine():
+    good_frame = _sharp_frame()
+    frames = [(good_frame, 0.0), (good_frame, 1.0), (good_frame, 2.0)]
+    assert assess_video_quality(frames) is None
+
+
+def test_assess_video_quality_flags_when_most_frames_are_blank():
+    blank = Image.new("RGB", (300, 300), color=(30, 30, 30))
+    good_frame = _sharp_frame()
+    frames = [(blank, 0.0), (blank, 1.0), (good_frame, 2.0)]
+    assert assess_video_quality(frames) == "too blank to make anything out"
+
+
+def test_assess_video_quality_tolerates_a_single_bad_frame():
+    blank = Image.new("RGB", (300, 300), color=(30, 30, 30))
+    good_frame = _sharp_frame()
+    frames = [(blank, 0.0), (good_frame, 1.0), (good_frame, 2.0)]
+    assert assess_video_quality(frames) is None
+
+
+# ---------- face-presence gate (deepfake/face-swap check only) ----------
+
+@needs_face_detector
+@pytest.mark.skipif(not os.path.exists(BIRD_PHOTO), reason="sample data not present on this machine")
+def test_has_face_finds_no_face_in_a_non_face_photo():
+    assert _has_face(Image.open(BIRD_PHOTO)) is False
+
+
+@needs_face_detector
+@pytest.mark.skipif(not os.path.exists(REAL_VIDEO), reason="sample video not present on this machine")
+def test_has_face_finds_a_face_in_a_real_face_video_frame():
+    frame, _ = extract_frames_from_video(REAL_VIDEO, max_frames=1)[0]
+    assert _has_face(frame) is True
+
+
+@needs_face_detector
+@pytest.mark.skipif(not os.path.exists(BIRD_PHOTO), reason="sample data not present on this machine")
+def test_assess_video_quality_flags_no_face_when_required_and_absent():
+    bird = Image.open(BIRD_PHOTO)
+    frames = [(bird, 0.0), (bird, 1.0), (bird, 2.0)]
+    assert assess_video_quality(frames, require_face=True) == "no face visible — this check needs a face to analyze"
+
+
+def test_assess_video_quality_ignores_missing_face_when_not_required():
+    bird = Image.open(BIRD_PHOTO) if os.path.exists(BIRD_PHOTO) else _sharp_frame()
+    frames = [(bird, 0.0), (bird, 1.0), (bird, 2.0)]
+    assert assess_video_quality(frames, require_face=False) is None
+
+
+@needs_face_detector
+@pytest.mark.skipif(not os.path.exists(REAL_VIDEO), reason="sample video not present on this machine")
+def test_assess_video_quality_passes_require_face_when_face_present():
+    frames = extract_frames_from_video(REAL_VIDEO, max_frames=3)
+    assert assess_video_quality(frames, require_face=True) is None
+
+
+@needs_face_detector
+@pytest.mark.skipif(not os.path.exists(REAL_VIDEO) or not os.path.exists(BIRD_PHOTO),
+                     reason="sample data not present on this machine")
+def test_assess_video_quality_tolerates_a_face_briefly_missing():
+    """A face gone from one sampled frame out of several (glanced away,
+    briefly out of shot) shouldn't flip a genuinely on-topic video to
+    UNCERTAIN — only a majority of faceless frames should."""
+    face_frame, _ = extract_frames_from_video(REAL_VIDEO, max_frames=1)[0]
+    bird = Image.open(BIRD_PHOTO)
+    frames = [(face_frame, 0.0), (face_frame, 1.0), (bird, 2.0)]
+    assert assess_video_quality(frames, require_face=True) is None
 
 
 # ---------- downloadable PDF report ----------

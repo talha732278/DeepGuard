@@ -1,3 +1,4 @@
+import os
 from sqlalchemy import JSON, Column, Integer, String, Float, DateTime, ForeignKey
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -33,3 +34,10 @@ class Upload(Base):
     original_verdict = Column(String, nullable=True)
     confirmed_at = Column(DateTime, nullable=True)
     owner = relationship("User", back_populates="uploads")
+
+    @property
+    def filename(self):
+        """Derived from file_path, not a stored column — the original
+        filename was always implicitly present (file_path = UPLOAD_DIR +
+        file.filename), just never split out for the API to return."""
+        return os.path.basename(self.file_path) if self.file_path else None

@@ -26,6 +26,7 @@ class UploadOut(BaseModel):
     heatmap_path: Optional[str] = None
     explanation: Optional[str] = None
     file_hash: Optional[str] = None
+    filename: Optional[str] = None
     timeline: Optional[List[Dict]] = None
     file_metadata: Optional[Dict] = None
     provenance: Optional[Dict] = None
@@ -39,3 +40,28 @@ class UploadOut(BaseModel):
 
 class ConfirmVerdictRequest(BaseModel):
     verdict: str
+
+class DailyActivity(BaseModel):
+    date: str
+    count: int
+
+class DuplicateFile(BaseModel):
+    file_hash: str
+    count: int
+
+class UserStatsOut(BaseModel):
+    email: str
+    member_since: datetime
+    total_scans: int
+    images_checked: int
+    videos_checked: int
+    video_checks_by_type: Dict[str, int]
+    verdict_breakdown: Dict[str, Dict[str, int]]
+    uploads_with_exif: int
+    uploads_with_c2pa: int
+    self_confirmed_count: int
+    average_confidence: Optional[float] = None
+    format_breakdown: Dict[str, int]
+    most_common_format: Optional[str] = None
+    scans_over_time: List[DailyActivity]
+    duplicate_files: List[DuplicateFile]

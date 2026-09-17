@@ -1,16 +1,35 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import Dashboard from './Dashboard';
-import { analyzeImage, analyzeVideo, getMyUploads, downloadReport, confirmVerdict } from '../api';
+import { analyzeImage, analyzeVideo, getMyUploads, getMyStats, downloadReport, confirmVerdict } from '../api';
 
 jest.mock('../api', () => ({
   analyzeImage: jest.fn(),
   analyzeVideo: jest.fn(),
   getMyUploads: jest.fn(),
+  getMyStats: jest.fn(),
   downloadReport: jest.fn(),
   confirmVerdict: jest.fn(),
   getErrorMessage: (err, fallback) => err?.response?.data?.detail || fallback,
 }));
+
+const emptyStats = {
+  email: 'user@example.com',
+  member_since: '2026-01-01T00:00:00',
+  total_scans: 0,
+  images_checked: 0,
+  videos_checked: 0,
+  video_checks_by_type: { deepfake: 0, ai_generated: 0 },
+  verdict_breakdown: { image: {}, deepfake_faceswap: {}, ai_generated_video: {} },
+  uploads_with_exif: 0,
+  uploads_with_c2pa: 0,
+  self_confirmed_count: 0,
+  average_confidence: null,
+  format_breakdown: {},
+  most_common_format: null,
+  scans_over_time: [],
+  duplicate_files: [],
+};
 
 function makeFile(name, type) {
   return new File(['dummy content'], name, { type });
@@ -28,9 +47,11 @@ beforeEach(() => {
   analyzeImage.mockReset();
   analyzeVideo.mockReset();
   getMyUploads.mockReset();
+  getMyStats.mockReset();
   downloadReport.mockReset();
   confirmVerdict.mockReset();
   getMyUploads.mockResolvedValue({ data: [] });
+  getMyStats.mockResolvedValue({ data: emptyStats });
   // jsdom doesn't implement the Blob URL APIs the download flow uses, and
   // treats a real click on an <a href="blob:..."> as page navigation.
   window.URL.createObjectURL = jest.fn(() => 'blob:mock-url');
@@ -617,4 +638,83 @@ test('upload history offers real inline options for a pending analysis, and show
   // The pending video row offers its own three real options, inline.
   expect(screen.getByRole('button', { name: 'DEEPFAKE' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'FACESWAP' })).toBeInTheDocument();
+});
+
+test('profile card is not rendered until real stats have loaded', async () => {
+  let resolveStats;
+  getMyStats.mockReturnValue(new Promise((resolve) => { resolveStats = resolve; }));
+
+  renderDashboard();
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+  expect(screen.queryByText('Your Profile')).not.toBeInTheDocument();
+
+  resolveStats({ data: emptyStats });
+  expect(await screen.findByText('Your Profile')).toBeInTheDocument();
+});
+
+test('profile card shows real totals, verdict breakdown, and trust signals from the API', async () => {
+  getMyStats.mockResolvedValue({
+    data: {
+      ...emptyStats,
+      total_scans: 5,
+      images_checked: 3,
+      videos_checked: 2,
+      video_checks_by_type: { deepfake: 1, ai_generated: 1 },
+      verdict_breakdown: {
+        image: { REAL: 2, FAKE: 1 },
+        deepfake_faceswap: { FACESWAP: 1 },
+        ai_generated_video: { REAL: 1 },
+      },
+      uploads_with_exif: 2,
+      uploads_with_c2pa: 1,
+      self_confirmed_count: 1,
+      average_confidence: 87.5,
+      most_common_format: 'jpg',
+      duplicate_files: [{ file_hash: 'abc', count: 2 }],
+    },
+  });
+
+  renderDashboard();
+  expect(await screen.findByText('Your Profile')).toBeInTheDocument();
+  expect(screen.getByText('user@example.com')).toBeInTheDocument();
+  expect(screen.getByText('5')).toBeInTheDocument(); // total scans
+  expect(screen.getByText('87.5%')).toBeInTheDocument();
+  expect(screen.getByText('REAL 2')).toBeInTheDocument();
+  expect(screen.getByText('FAKE 1')).toBeInTheDocument();
+  expect(screen.getByText('FACESWAP 1')).toBeInTheDocument();
+  expect(screen.getByText('2 with EXIF metadata')).toBeInTheDocument();
+  expect(screen.getByText('1 with C2PA credentials')).toBeInTheDocument();
+  expect(screen.getByText('1 self-confirmed')).toBeInTheDocument();
+  expect(screen.getByText(/Most common format:/)).toBeInTheDocument();
+  expect(screen.getByText("You've uploaded 1 file more than once.")).toBeInTheDocument();
+});
+
+test('profile card omits the breakdown/duplicate sections for a brand-new user with no scans', async () => {
+  getMyStats.mockResolvedValue({ data: emptyStats });
+
+  renderDashboard();
+  expect(await screen.findByText('Your Profile')).toBeInTheDocument();
+  expect(screen.queryByText(/Most common format:/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/uploaded.*more than once/)).not.toBeInTheDocument();
+  expect(screen.getAllByText('0').length).toBeGreaterThan(0); // Total Scans / Images / Videos tiles
+  expect(screen.getByText('—')).toBeInTheDocument(); // no average confidence yet
+});
+
+test('a new analysis and a verdict confirmation both refresh the profile stats', async () => {
+  analyzeImage.mockResolvedValue({
+    data: {
+      id: 30, media_type: 'image', detection_type: 'ai_generated', verdict: 'FAKE',
+      confidence: 91.0, class_scores: { fake: 91.0, real: 9.0 },
+      heatmap_path: 'uploads/heatmap_test.jpg', explanation: 'test',
+    },
+  });
+
+  renderDashboard();
+  await waitFor(() => expect(getMyStats).toHaveBeenCalledTimes(1));
+
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await waitFor(() => expect(getMyStats).toHaveBeenCalledTimes(2));
 });

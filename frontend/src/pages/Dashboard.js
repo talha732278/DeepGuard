@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Image as ImageIcon, Film, UploadCloud, LogOut, AlertTriangle, FileDown, HelpCircle } from 'lucide-react';
-import { analyzeImage, analyzeVideo, getMyUploads, downloadReport, confirmVerdict, getErrorMessage } from '../api';
+import { Image as ImageIcon, Film, UploadCloud, LogOut, AlertTriangle, FileDown, HelpCircle, ShieldCheck } from 'lucide-react';
+import { analyzeImage, analyzeVideo, getMyUploads, getMyStats, downloadReport, confirmVerdict, getErrorMessage } from '../api';
 
-const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png'];
-const VIDEO_EXTENSIONS = ['mp4', 'mov', 'avi'];
+const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp'];
+const VIDEO_EXTENSIONS = ['mp4', 'mov', 'avi', 'webm'];
 
 function Dashboard({ onLogout }) {
   const [mediaType, setMediaType] = useState('image');
@@ -14,6 +14,7 @@ function Dashboard({ onLogout }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [history, setHistory] = useState([]);
+  const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(false);
   const [downloadingId, setDownloadingId] = useState(null);
   const [confirmingId, setConfirmingId] = useState(null);
@@ -25,7 +26,14 @@ function Dashboard({ onLogout }) {
     } catch (err) {}
   };
 
-  useEffect(() => { loadHistory(); }, []);
+  const loadStats = async () => {
+    try {
+      const res = await getMyStats();
+      setStats(res.data);
+    } catch (err) {}
+  };
+
+  useEffect(() => { loadHistory(); loadStats(); }, []);
 
   const resetSelection = () => {
     setFile(null);
@@ -76,6 +84,7 @@ function Dashboard({ onLogout }) {
         : await analyzeVideo(file, detectionType);
       setResult(res.data);
       loadHistory();
+      loadStats();
     } catch (err) {
       setError(getErrorMessage(err, 'Analysis failed. Please try again.'));
     }
@@ -108,6 +117,7 @@ function Dashboard({ onLogout }) {
       const res = await confirmVerdict(id, verdict);
       if (result && result.id === id) setResult(res.data);
       loadHistory();
+      loadStats();
     } catch (err) {
       setError(getErrorMessage(err, 'Could not save your confirmation. Please try again.'));
     }
@@ -240,6 +250,109 @@ function Dashboard({ onLogout }) {
         </button>
       </motion.div>
 
+      {stats && (
+        <motion.div
+          className="card profile-card"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.05 }}
+        >
+          <h2>Your Profile</h2>
+
+          <div className="profile-meta">
+            <span>{stats.email}</span>
+            <span className="profile-meta-dot">·</span>
+            <span>Member since {new Date(stats.member_since).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>
+          </div>
+
+          <div className="profile-stat-grid">
+            <div className="profile-stat">
+              <div className="profile-stat-value">{stats.total_scans}</div>
+              <div className="profile-stat-label">Total Scans</div>
+            </div>
+            <div className="profile-stat">
+              <div className="profile-stat-value">{stats.images_checked}</div>
+              <div className="profile-stat-label">Images</div>
+            </div>
+            <div className="profile-stat">
+              <div className="profile-stat-value">{stats.videos_checked}</div>
+              <div className="profile-stat-label">Videos</div>
+            </div>
+            <div className="profile-stat">
+              <div className="profile-stat-value">{stats.average_confidence !== null ? `${stats.average_confidence}%` : '—'}</div>
+              <div className="profile-stat-label">Avg. Confidence</div>
+            </div>
+          </div>
+
+          {stats.total_scans > 0 && (
+            <div className="profile-breakdown">
+              {stats.images_checked > 0 && (
+                <div className="profile-breakdown-row">
+                  <span className="profile-breakdown-label">Images</span>
+                  <span className="profile-breakdown-values">
+                    {Object.entries(stats.verdict_breakdown.image).map(([v, c]) => (
+                      <span key={v} className={`badge ${badgeClass(v)}`}>{v} {c}</span>
+                    ))}
+                  </span>
+                </div>
+              )}
+              {stats.video_checks_by_type.deepfake > 0 && (
+                <div className="profile-breakdown-row">
+                  <span className="profile-breakdown-label">Deepfake / Face-Swap</span>
+                  <span className="profile-breakdown-values">
+                    {Object.entries(stats.verdict_breakdown.deepfake_faceswap).map(([v, c]) => (
+                      <span key={v} className={`badge ${badgeClass(v)}`}>{v} {c}</span>
+                    ))}
+                  </span>
+                </div>
+              )}
+              {stats.video_checks_by_type.ai_generated > 0 && (
+                <div className="profile-breakdown-row">
+                  <span className="profile-breakdown-label">AI-Generated Video</span>
+                  <span className="profile-breakdown-values">
+                    {Object.entries(stats.verdict_breakdown.ai_generated_video).map(([v, c]) => (
+                      <span key={v} className={`badge ${badgeClass(v)}`}>{v} {c}</span>
+                    ))}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="profile-trust-row">
+            <span><ShieldCheck size={13} style={{ verticalAlign: -2, marginRight: 5 }} />{stats.uploads_with_exif} with EXIF metadata</span>
+            <span><ShieldCheck size={13} style={{ verticalAlign: -2, marginRight: 5 }} />{stats.uploads_with_c2pa} with C2PA credentials</span>
+            <span><ShieldCheck size={13} style={{ verticalAlign: -2, marginRight: 5 }} />{stats.self_confirmed_count} self-confirmed</span>
+            {stats.most_common_format && <span>Most common format: <b>{stats.most_common_format.toUpperCase()}</b></span>}
+          </div>
+
+          {stats.duplicate_files.length > 0 && (
+            <div className="profile-duplicate-note">
+              You've uploaded {stats.duplicate_files.length} file{stats.duplicate_files.length > 1 ? 's' : ''} more than once.
+            </div>
+          )}
+
+          {stats.scans_over_time.length > 1 && (
+            <div className="profile-activity">
+              <div className="profile-breakdown-label">Recent activity</div>
+              <div className="profile-activity-bars">
+                {stats.scans_over_time.slice(-14).map((d) => {
+                  const max = Math.max(...stats.scans_over_time.map((x) => x.count));
+                  return (
+                    <div
+                      key={d.date}
+                      className="profile-activity-bar"
+                      title={`${d.date}: ${d.count} scan${d.count > 1 ? 's' : ''}`}
+                      style={{ height: `${Math.max(10, (d.count / max) * 100)}%` }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </motion.div>
+      )}
+
       <motion.div
         className="card"
         initial={{ opacity: 0, y: 20 }}
@@ -309,6 +422,9 @@ function Dashboard({ onLogout }) {
               {loading ? 'Analyzing...' : 'Analyze'}
             </button>
           </div>
+          <div className="upload-hint">
+            Accepted formats: <b>{(mediaType === 'image' ? IMAGE_EXTENSIONS : VIDEO_EXTENSIONS).map((e) => e.toUpperCase()).join(', ')}</b>
+          </div>
         </div>
 
         <AnimatePresence>
@@ -341,7 +457,7 @@ function Dashboard({ onLogout }) {
                     <div className="confirm-prompt">
                       <div className="confirm-prompt-label">
                         <HelpCircle size={12} style={{ verticalAlign: -2, marginRight: 6 }} />
-                        The model wasn't confident enough to call this one — which is it, really?
+                        We couldn't get a clear enough look at this file to call it — which is it, really?
                       </div>
                       <div className="confirm-options">
                         {verdictOptionsFor(result).map((opt) => (

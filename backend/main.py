@@ -156,6 +156,20 @@ else:
     print(f"WARNING: checkpoint not found at {_temporal_gru_path} — deepfake/faceswap detection will be unavailable.")
     temporal_gru = None
 
+# Face presence gate for the deepfake/face-swap check specifically — that
+# model was trained exclusively on FaceForensics (human face-swap videos),
+# so running it on content with no face at all (an animal, a landscape) has
+# no real signal behind it. YuNet (bundled here as a small ONNX file, not a
+# checkpoint) rather than cv2.CascadeClassifier: this environment's
+# opencv-python 5.0 build doesn't expose CascadeClassifier or ship any Haar
+# cascade data at all, confirmed by testing, not assumed.
+_face_detector_path = os.path.join(os.path.dirname(__file__), "data", "face_detection_yunet_2023mar.onnx")
+try:
+    face_detector = cv2.FaceDetectorYN_create(_face_detector_path, "", (320, 320))
+except cv2.error:
+    print(f"WARNING: face detector model not found at {_face_detector_path} — face-presence gating will be unavailable.")
+    face_detector = None
+
 transform = transforms.Compose([
     transforms.Resize((224, 224)),
     transforms.ToTensor(),
@@ -164,18 +178,85 @@ transform = transforms.Compose([
 
 MANIPULATION_CLASSES = ["deepfake", "faceswap", "real"]
 
-# Below this confidence, we say so instead of forcing a verdict — a
-# forced call at, say, 52% confidence reads as certain when it isn't.
-# One flat threshold across all models (2-class and 3-class alike) rather
-# than a per-model figure, to keep the rule simple and explainable.
-UNCERTAIN_THRESHOLD = 60.0
+# UNCERTAIN is reserved for content the model genuinely couldn't get a
+# usable look at — too blurry, too small, or effectively blank — not for
+# low model confidence. The model always gives its real best call
+# (REAL/FAKE/DEEPFAKE/FACESWAP/AI-GENERATED) otherwise, even when its own
+# confidence is close to a coin flip, so a shaky guess isn't hidden behind
+# a hedge; it's shown plainly, backed by the confidence % already on screen.
+#
+# Thresholds calibrated against real data in this repo, not guessed: a
+# sharp in-repo sample image scores ~650 on Laplacian-variance blur, real
+# FaceForensics video frames score ~190-460, and even mild Gaussian blur
+# (radius 3px) collapses that to ~3 — so 80 sits with a wide safety margin
+# on both sides. A solid/blank frame has ~0 pixel standard deviation, while
+# every real sample checked here sits at 30+.
+BLUR_VARIANCE_THRESHOLD = 80.0
+MIN_DIMENSION_PX = 64
+FLAT_STD_THRESHOLD = 8.0
+# The deepfake/face-swap model was trained only on human face-swap videos —
+# a face needs to actually be visible in most sampled frames for its
+# verdict to mean anything. A third of sampled frames is enough to tolerate
+# a face briefly turning away or leaving frame without flagging a genuinely
+# on-topic video as UNCERTAIN.
+FACE_PRESENCE_MIN_RATIO = 1.0 / 3.0
 
-def apply_uncertainty(raw_verdict, confidence_pct):
-    """confidence_pct is 0-100, on the same scale returned to the client.
-    Returns raw_verdict unchanged if confident enough, otherwise the
-    honest "UNCERTAIN" label. Kept as a standalone function so the
-    threshold rule itself is unit-testable without real model inference."""
-    return raw_verdict if confidence_pct >= UNCERTAIN_THRESHOLD else "UNCERTAIN"
+def _quality_metrics(pil_image):
+    gray = cv2.cvtColor(np.array(pil_image.convert("RGB")), cv2.COLOR_RGB2GRAY)
+    return {
+        "blur_variance": float(cv2.Laplacian(gray, cv2.CV_64F).var()),
+        "std_brightness": float(gray.std()),
+    }
+
+def _has_face(pil_image):
+    """True if YuNet finds at least one face in this frame. Only called
+    when face_detector is confirmed non-None by the caller."""
+    img = cv2.cvtColor(np.array(pil_image.convert("RGB")), cv2.COLOR_RGB2BGR)
+    height, width = img.shape[:2]
+    face_detector.setInputSize((width, height))
+    _, faces = face_detector.detect(img)
+    return faces is not None and len(faces) > 0
+
+def assess_image_quality(pil_image):
+    """Returns a short, honest reason the image can't be analyzed reliably
+    (too small, too blurry, or effectively blank/not visible), or None if
+    it's fine. This — not model confidence — is what produces an
+    UNCERTAIN verdict now. Standalone and unit-testable without real
+    model inference, same reasoning as the old apply_uncertainty."""
+    width, height = pil_image.size
+    if width < MIN_DIMENSION_PX or height < MIN_DIMENSION_PX:
+        return "too small to analyze reliably"
+    metrics = _quality_metrics(pil_image)
+    if metrics["std_brightness"] < FLAT_STD_THRESHOLD:
+        return "too blank to make anything out"
+    if metrics["blur_variance"] < BLUR_VARIANCE_THRESHOLD:
+        return "too blurry to analyze reliably"
+    return None
+
+def assess_video_quality(frames, require_face=False):
+    """Same idea as assess_image_quality, applied across the sampled video
+    frames: only flags the video when MOST sampled frames are unusable, so
+    a single bad frame among several good ones doesn't flip the whole
+    verdict to UNCERTAIN.
+
+    require_face=True additionally flags a video where a face isn't
+    actually visible in most sampled frames — for the deepfake/face-swap
+    check only, whose model has no real signal on non-face content. Skipped
+    entirely (not just returns None) if the face detector model wasn't
+    available at startup, same as every other model-availability check in
+    this file — never silently claims a face was found when it couldn't
+    check."""
+    if not frames:
+        return "no readable frames"
+    reasons = [assess_image_quality(f) for f, _ in frames]
+    bad = [r for r in reasons if r]
+    if len(bad) / len(frames) > 0.5:
+        return max(set(bad), key=bad.count)  # most common reason, for an honest, specific message
+    if require_face and face_detector is not None:
+        face_ratio = sum(1 for f, _ in frames if _has_face(f)) / len(frames)
+        if face_ratio < FACE_PRESENCE_MIN_RATIO:
+            return "no face visible — this check needs a face to analyze"
+    return None
 
 def compute_review_status(verdict):
     """UNCERTAIN verdicts wait for the uploader to say which it actually is,
@@ -195,6 +276,69 @@ def verdict_options_for(media_type, detection_type):
     if detection_type == "deepfake":
         return ["REAL", "DEEPFAKE", "FACESWAP"]
     return ["REAL", "AI-GENERATED"]
+
+def compute_user_stats(user, uploads):
+    """Aggregates a user's own real upload history into dashboard stats —
+    pure aggregation over columns already stored (no new inference, no new
+    DB columns), so it's Tier A: everything here is computed in Python
+    from a single query result rather than dialect-specific SQL, kept
+    portable across SQLite/Postgres and standalone-testable without a real
+    DB session, same reasoning as assess_image_quality/compute_review_status."""
+    images = [u for u in uploads if u.media_type == "image"]
+    videos = [u for u in uploads if u.media_type == "video"]
+    deepfake_videos = [u for u in videos if u.detection_type == "deepfake"]
+    ai_gen_videos = [u for u in videos if u.detection_type == "ai_generated"]
+
+    def verdict_counts(items):
+        counts = {}
+        for u in items:
+            counts[u.verdict] = counts.get(u.verdict, 0) + 1
+        return counts
+
+    confidences = [u.confidence for u in uploads if u.confidence is not None]
+
+    formats = {}
+    for u in uploads:
+        ext = os.path.splitext(u.file_path)[1].lstrip(".").lower()
+        if ext:
+            formats[ext] = formats.get(ext, 0) + 1
+
+    hash_counts = {}
+    for u in uploads:
+        if u.file_hash:
+            hash_counts[u.file_hash] = hash_counts.get(u.file_hash, 0) + 1
+    duplicate_files = [{"file_hash": h, "count": c} for h, c in hash_counts.items() if c > 1]
+
+    activity = {}
+    for u in uploads:
+        day = u.uploaded_at.strftime("%Y-%m-%d")
+        activity[day] = activity.get(day, 0) + 1
+    scans_over_time = [{"date": d, "count": c} for d, c in sorted(activity.items())]
+
+    return {
+        "email": user.email,
+        "member_since": user.created_at,
+        "total_scans": len(uploads),
+        "images_checked": len(images),
+        "videos_checked": len(videos),
+        "video_checks_by_type": {
+            "deepfake": len(deepfake_videos),
+            "ai_generated": len(ai_gen_videos),
+        },
+        "verdict_breakdown": {
+            "image": verdict_counts(images),
+            "deepfake_faceswap": verdict_counts(deepfake_videos),
+            "ai_generated_video": verdict_counts(ai_gen_videos),
+        },
+        "uploads_with_exif": sum(1 for u in uploads if u.file_metadata),
+        "uploads_with_c2pa": sum(1 for u in uploads if u.provenance),
+        "self_confirmed_count": sum(1 for u in uploads if u.review_status == "confirmed"),
+        "average_confidence": round(sum(confidences) / len(confidences), 2) if confidences else None,
+        "format_breakdown": formats,
+        "most_common_format": max(formats, key=formats.get) if formats else None,
+        "scans_over_time": scans_over_time,
+        "duplicate_files": duplicate_files,
+    }
 
 # --- Grad-CAM + explanation ---
 def generate_heatmap(model, pil_image, predicted_class_index, save_path):
@@ -226,7 +370,7 @@ def generate_heatmap(model, pil_image, predicted_class_index, save_path):
         "focus_intensity": round(overall_intensity, 3),
     }
 
-def build_explanation(verdict, heatmap_info):
+def build_explanation(verdict, heatmap_info, quality_issue=None):
     region = heatmap_info["focus_region"]
     intensity = heatmap_info["focus_intensity"]
 
@@ -239,10 +383,10 @@ def build_explanation(verdict, heatmap_info):
     }
 
     if verdict == "UNCERTAIN":
-        return (f"The model's confidence was too low to call this confidently real or fake. "
-                f"Its attention centered on {region_map[region]}, but the signal there wasn't "
-                f"strong enough in either direction — treat this as inconclusive rather than "
-                f"a negative result.")
+        reason = quality_issue or "not usable for a reliable analysis"
+        return (f"This file was flagged UNCERTAIN because it's {reason} — not because the "
+                f"model's prediction was close. Try a clearer, higher-resolution upload for "
+                f"a reliable verdict.")
     if verdict in ("FAKE", "DEEPFAKE", "FACESWAP", "AI-GENERATED"):
         strength = "strong" if intensity > 0.4 else "moderate" if intensity > 0.2 else "subtle"
         return (f"The model's decision was most influenced by {region_map[region]}, "
@@ -260,9 +404,10 @@ def predict_image(model, pil_image):
     fake_score = probs[0].item()
     raw_verdict = "FAKE" if fake_score > 0.5 else "REAL"
     confidence = (fake_score if raw_verdict == "FAKE" else (1 - fake_score)) * 100
-    verdict = apply_uncertainty(raw_verdict, confidence)
+    quality_issue = assess_image_quality(pil_image)
+    verdict = "UNCERTAIN" if quality_issue else raw_verdict
     class_scores = {"fake": round(fake_score * 100, 2), "real": round((1 - fake_score) * 100, 2)}
-    return verdict, confidence, class_scores, raw_verdict
+    return verdict, confidence, class_scores, raw_verdict, quality_issue
 
 def extract_frames_from_video(path, max_frames=10):
     """Sample up to max_frames evenly across the WHOLE video, not just its
@@ -524,7 +669,8 @@ def analyze_deepfake(frames, filename):
     manip_verdict = max(manip_avg, key=manip_avg.get)
     manip_confidence = manip_avg[manip_verdict] * 100
     raw_verdict = "REAL" if manip_verdict == "real" else manip_verdict.upper()
-    final_verdict = apply_uncertainty(raw_verdict, manip_confidence)
+    quality_issue = assess_video_quality(frames, require_face=True)
+    final_verdict = "UNCERTAIN" if quality_issue else raw_verdict
     class_index = MANIPULATION_CLASSES.index(manip_verdict)
 
     worst_idx = manip_scores[manip_verdict].index(max(manip_scores[manip_verdict]))
@@ -533,7 +679,7 @@ def analyze_deepfake(frames, filename):
     heatmap_filename = f"heatmap_{filename}.jpg"
     heatmap_path = os.path.join(UPLOAD_DIR, heatmap_filename)
     heatmap_info = generate_heatmap(manipulation_model, worst_frame, class_index, heatmap_path)
-    explanation = build_explanation(final_verdict, heatmap_info)
+    explanation = build_explanation(final_verdict, heatmap_info, quality_issue)
 
     return {
         "verdict": final_verdict,
@@ -559,7 +705,8 @@ def analyze_ai_generated_video(frames, filename):
     is_synthetic = synth_avg > 0.5
     raw_verdict = "AI-GENERATED" if is_synthetic else "REAL"
     final_confidence = (synth_avg if is_synthetic else (1 - synth_avg)) * 100
-    final_verdict = apply_uncertainty(raw_verdict, final_confidence)
+    quality_issue = assess_video_quality(frames)
+    final_verdict = "UNCERTAIN" if quality_issue else raw_verdict
     class_index = 0  # "fake"/synthetic class index in this 2-class model
 
     worst_idx = synth_scores.index(max(synth_scores))
@@ -568,7 +715,7 @@ def analyze_ai_generated_video(frames, filename):
     heatmap_filename = f"heatmap_{filename}.jpg"
     heatmap_path = os.path.join(UPLOAD_DIR, heatmap_filename)
     heatmap_info = generate_heatmap(synthetic_model, worst_frame, class_index, heatmap_path)
-    explanation = build_explanation(final_verdict, heatmap_info)
+    explanation = build_explanation(final_verdict, heatmap_info, quality_issue)
 
     return {
         "verdict": final_verdict,
@@ -616,19 +763,19 @@ def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(g
         os.remove(file_path)
         raise HTTPException(
             status_code=400,
-            detail="This doesn't look like a valid image file. Please upload a JPG or PNG image.",
+            detail="This doesn't look like a valid image file. Please upload a JPG, PNG, or WEBP image.",
         )
 
     if image_model is None:
         raise HTTPException(status_code=503, detail="The image detection model is not available on this server.")
 
-    verdict, confidence, class_scores, raw_verdict = predict_image(image_model, pil_image)
+    verdict, confidence, class_scores, raw_verdict, quality_issue = predict_image(image_model, pil_image)
 
     predicted_class_index = 0 if raw_verdict == "FAKE" else 1
     heatmap_filename = f"heatmap_{file.filename}.jpg"
     heatmap_path = os.path.join(UPLOAD_DIR, heatmap_filename)
     heatmap_info = generate_heatmap(image_model, pil_image, predicted_class_index, heatmap_path)
-    explanation = build_explanation(verdict, heatmap_info)
+    explanation = build_explanation(verdict, heatmap_info, quality_issue)
     file_hash = sha256_of_file(file_path)
     file_metadata = extract_image_metadata(file_path)
     provenance = extract_c2pa_provenance(file_path)
@@ -665,7 +812,7 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
         raise HTTPException(
             status_code=400,
             detail="This doesn't look like a valid video file, or no frames could be read from it. "
-                   "Please upload an MP4, MOV, or AVI video.",
+                   "Please upload an MP4, MOV, AVI, or WEBM video.",
         )
 
     if detection_type == "deepfake" and (manipulation_model is None or manipulation_feature_extractor is None or temporal_gru is None):
@@ -708,6 +855,11 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
 @app.get("/my-uploads", response_model=list[schemas.UploadOut])
 def get_my_uploads(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
     return db.query(models.Upload).filter(models.Upload.user_id == current_user.id).order_by(models.Upload.uploaded_at.desc()).all()
+
+@app.get("/me/stats", response_model=schemas.UserStatsOut)
+def get_my_stats(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
+    uploads = db.query(models.Upload).filter(models.Upload.user_id == current_user.id).all()
+    return compute_user_stats(current_user, uploads)
 
 @app.get("/my-uploads/{upload_id}/report")
 def download_report(upload_id: int, db: Session = Depends(get_db),
