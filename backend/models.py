@@ -28,6 +28,12 @@ class Upload(Base):
     timeline = Column(JSON, nullable=True)
     file_metadata = Column(JSON, nullable=True)
     provenance = Column(JSON, nullable=True)
+    # Properties of the ANALYSIS PROCESS itself (model_version, duration,
+    # face_count, report_download_count) — deliberately kept separate from
+    # file_metadata, which is properties of the uploaded FILE (EXIF/codec/
+    # etc). One JSON column shared across all of these rather than four
+    # separate ALTER TABLEs, matching this schema's existing convention.
+    analysis_meta = Column(JSON, nullable=True)
     uploaded_at = Column(DateTime, default=datetime.utcnow)
     user_feedback = Column(String, nullable=True)
     review_status = Column(String, default="auto_approved")

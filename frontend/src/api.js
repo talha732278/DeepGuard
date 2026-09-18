@@ -51,3 +51,10 @@ export const downloadReport = (uploadId) =>
 
 export const confirmVerdict = (uploadId, verdict) =>
   axios.post(`${API_URL}/my-uploads/${uploadId}/confirm`, { verdict }, authHeader());
+
+export const changePassword = (currentPassword, newPassword) =>
+  axios.post(
+    `${API_URL}/me/change-password`,
+    { current_password: currentPassword, new_password: newPassword },
+    authHeader()
+  );

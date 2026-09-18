@@ -20,7 +20,8 @@ from database import SessionLocal
 from main import (
     app, assess_image_quality, assess_video_quality, compute_review_status, verdict_options_for,
     extract_video_metadata, extract_video_creation_metadata, extract_c2pa_provenance,
-    extract_frames_from_video, face_detector, _has_face, compute_user_stats,
+    extract_frames_from_video, face_detector, _has_face, _face_count, compute_user_stats,
+    _model_version,
 )
 from report import _timeline_label, _format_timestamp, _build_timeline_segments, _format_timeline_summary
 
@@ -230,6 +231,56 @@ def test_login_wrong_password_rejected():
     assert resp.status_code == 401
 
 
+def test_change_password_requires_auth():
+    resp = client.post("/me/change-password", json={"current_password": "x", "new_password": "newpass123"})
+    assert resp.status_code == 401
+
+
+def test_change_password_rejects_wrong_current_password():
+    _, headers = _signup_and_login("pwchange")
+    resp = client.post(
+        "/me/change-password", headers=headers,
+        json={"current_password": "totally-wrong", "new_password": "brandnewpass123"},
+    )
+    assert resp.status_code == 400
+    assert "incorrect" in resp.json()["detail"].lower()
+
+
+def test_change_password_rejects_too_short_new_password():
+    _, headers = _signup_and_login("pwshort", password="TestPass123")
+    resp = client.post(
+        "/me/change-password", headers=headers,
+        json={"current_password": "TestPass123", "new_password": "short"},
+    )
+    assert resp.status_code == 400
+    assert "8 characters" in resp.json()["detail"]
+
+
+def test_change_password_rejects_same_password():
+    _, headers = _signup_and_login("pwsame", password="TestPass123")
+    resp = client.post(
+        "/me/change-password", headers=headers,
+        json={"current_password": "TestPass123", "new_password": "TestPass123"},
+    )
+    assert resp.status_code == 400
+    assert "different" in resp.json()["detail"].lower()
+
+
+def test_change_password_succeeds_and_new_password_logs_in_not_old():
+    email, headers = _signup_and_login("pwok", password="OldPass123")
+    resp = client.post(
+        "/me/change-password", headers=headers,
+        json={"current_password": "OldPass123", "new_password": "NewPass456"},
+    )
+    assert resp.status_code == 200, resp.text
+
+    old_login = client.post("/login", data={"username": email, "password": "OldPass123"})
+    assert old_login.status_code == 401
+
+    new_login = client.post("/login", data={"username": email, "password": "NewPass456"})
+    assert new_login.status_code == 200
+
+
 def test_analyze_image_requires_auth():
     # Auth is checked before any file content, so this doesn't need a real
     # image or a loaded model — just proves the endpoint is auth-gated.
@@ -261,6 +312,11 @@ def test_analyze_image_real_model_inference():
         expected_hash = hashlib.sha256(f.read()).hexdigest()
     assert data["file_hash"] == expected_hash
     assert data["timeline"] is None  # timeline only applies to video
+
+    meta = data["analysis_meta"]
+    assert meta["model_version"] is not None  # derived from the real checkpoint's mtime
+    assert meta["duration_seconds"] > 0
+    assert meta["file_size_bytes"] == os.path.getsize(SAMPLE_IMAGE)
 
 
 @pytest.mark.skipif(not os.path.exists(IMAGE_CHECKPOINT), reason="image checkpoint not present on this machine")
@@ -351,12 +407,19 @@ def test_analyze_video_deepfake_real_model_inference():
     assert data["file_hash"] == expected_hash
     assert isinstance(data["timeline"], list) and len(data["timeline"]) > 0
     for entry in data["timeline"]:
-        assert set(entry.keys()) == {"time", "fake_pct"}
+        assert set(entry.keys()) == {"time", "fake_pct", "heatmap_path"}
         assert entry["time"] >= 0
         assert 0 <= entry["fake_pct"] <= 100
+        assert entry["heatmap_path"]  # a real per-frame heatmap, not just the one "worst" image
     # timestamps should be non-decreasing across the sampled frames
     times = [e["time"] for e in data["timeline"]]
     assert times == sorted(times)
+    # every sampled frame's heatmap is a distinct, real file on disk
+    heatmap_paths = [e["heatmap_path"] for e in data["timeline"]]
+    assert len(set(heatmap_paths)) == len(heatmap_paths)
+    for p in heatmap_paths:
+        assert os.path.exists(p)
+    assert data["heatmap_path"] in heatmap_paths  # the main heatmap IS one of the per-frame ones
     # real technical metadata (codec/fps/resolution), not fabricated
     assert data["file_metadata"] is not None
     assert "fps" in data["file_metadata"] and data["file_metadata"]["fps"] > 0
@@ -366,6 +429,16 @@ def test_analyze_video_deepfake_real_model_inference():
     expected_w, expected_h = int(cap.get(_cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(_cv2.CAP_PROP_FRAME_HEIGHT))
     cap.release()
     assert data["file_metadata"]["resolution"] == f"{expected_w}x{expected_h}"
+
+    meta = data["analysis_meta"]
+    assert meta["model_version"] is not None
+    assert meta["duration_seconds"] > 0
+    assert meta["file_size_bytes"] == os.path.getsize(DEEPFAKE_VIDEO)
+    # the sample clip is a real FaceForensics face-swap video — a face
+    # should genuinely be detected (this is not just "not None", it's the
+    # actual count YuNet found in the heatmap frame)
+    if face_detector is not None:
+        assert meta["face_count"] >= 1
 
 
 @pytest.mark.skipif(not os.path.exists(REAL_VIDEO), reason="sample video not present on this machine")
@@ -398,6 +471,16 @@ def test_analyze_video_ai_generated_real_model_inference():
     assert data["detection_type"] == "ai_generated"
     assert set(data["class_scores"].keys()) == {"ai_generated", "real"}
     assert isinstance(data["timeline"], list) and len(data["timeline"]) > 0
+    heatmap_paths = [e["heatmap_path"] for e in data["timeline"]]
+    assert all(os.path.exists(p) for p in heatmap_paths)
+    assert data["heatmap_path"] in heatmap_paths
+
+    meta = data["analysis_meta"]
+    assert meta["model_version"] is not None
+    assert meta["duration_seconds"] > 0
+    # face detection only runs on the deepfake/face-swap check — this
+    # model isn't face-specific, so there's genuinely nothing to report
+    assert meta["face_count"] is None
 
 
 def test_analyze_video_rejects_invalid_detection_type():
@@ -704,10 +787,27 @@ def test_has_face_finds_no_face_in_a_non_face_photo():
 
 
 @needs_face_detector
+@pytest.mark.skipif(not os.path.exists(BIRD_PHOTO), reason="sample data not present on this machine")
+def test_face_count_is_zero_for_a_non_face_photo():
+    assert _face_count(Image.open(BIRD_PHOTO)) == 0
+
+
+@needs_face_detector
 @pytest.mark.skipif(not os.path.exists(REAL_VIDEO), reason="sample video not present on this machine")
 def test_has_face_finds_a_face_in_a_real_face_video_frame():
     frame, _ = extract_frames_from_video(REAL_VIDEO, max_frames=1)[0]
     assert _has_face(frame) is True
+
+
+@needs_face_detector
+@pytest.mark.skipif(not os.path.exists(REAL_VIDEO), reason="sample video not present on this machine")
+def test_face_count_matches_has_face_on_a_real_frame():
+    """_has_face is now a thin wrapper over _face_count — this proves the
+    refactor didn't change behavior, not just that each function works in
+    isolation."""
+    frame, _ = extract_frames_from_video(REAL_VIDEO, max_frames=1)[0]
+    assert _face_count(frame) >= 1
+    assert _has_face(frame) == (_face_count(frame) > 0)
 
 
 @needs_face_detector
@@ -744,6 +844,26 @@ def test_assess_video_quality_tolerates_a_face_briefly_missing():
     assert assess_video_quality(frames, require_face=True) is None
 
 
+# ---------- analysis metadata (Tier B) ----------
+
+def test_model_version_derived_from_real_checkpoint_mtime(tmp_path):
+    fake_checkpoint = tmp_path / "best_model.pth"
+    fake_checkpoint.write_bytes(b"not a real checkpoint, just needs to exist")
+    mtime = datetime.fromtimestamp(os.path.getmtime(fake_checkpoint))
+    assert _model_version(str(fake_checkpoint)) == mtime.strftime("%Y-%m-%d")
+
+
+def test_model_version_returns_none_for_a_missing_checkpoint():
+    assert _model_version("this/path/does/not/exist.pth") is None
+
+
+@pytest.mark.skipif(not os.path.exists(IMAGE_CHECKPOINT), reason="image checkpoint not present on this machine")
+def test_model_version_reads_the_real_production_checkpoint():
+    version = _model_version(IMAGE_CHECKPOINT)
+    assert version is not None
+    datetime.strptime(version, "%Y-%m-%d")  # real, parseable date, not a placeholder
+
+
 # ---------- downloadable PDF report ----------
 
 @pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
@@ -761,6 +881,28 @@ def test_download_report_returns_a_real_pdf():
     assert resp.headers["content-type"] == "application/pdf"
     assert resp.content.startswith(b"%PDF")
     assert len(resp.content) > 1000  # not an empty/broken PDF
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_download_report_increments_a_real_download_counter():
+    _, headers = _signup_and_login("reportcount")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=headers,
+            files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    upload_id = analyze_resp.json()["id"]
+    assert analyze_resp.json()["analysis_meta"].get("report_download_count") is None
+
+    client.get(f"/my-uploads/{upload_id}/report", headers=headers)
+    client.get(f"/my-uploads/{upload_id}/report", headers=headers)
+
+    resp = client.get("/my-uploads", headers=headers)
+    record = next(u for u in resp.json() if u["id"] == upload_id)
+    assert record["analysis_meta"]["report_download_count"] == 2
+    # the fields set at analyze-time must still be intact, not clobbered
+    # by the dict-reassignment in download_report
+    assert record["analysis_meta"]["model_version"] is not None
 
 
 @pytest.mark.skipif(not os.path.exists(IMAGE_CHECKPOINT), reason="image checkpoint not present on this machine")

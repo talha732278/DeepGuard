@@ -1,10 +1,21 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Image as ImageIcon, Film, UploadCloud, LogOut, AlertTriangle, FileDown, HelpCircle, ShieldCheck } from 'lucide-react';
-import { analyzeImage, analyzeVideo, getMyUploads, getMyStats, downloadReport, confirmVerdict, getErrorMessage } from '../api';
+import { Image as ImageIcon, Film, UploadCloud, LogOut, AlertTriangle, FileDown, HelpCircle, ShieldCheck, Lock } from 'lucide-react';
+import { analyzeImage, analyzeVideo, getMyUploads, getMyStats, downloadReport, confirmVerdict, changePassword, getErrorMessage } from '../api';
 
 const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp'];
 const VIDEO_EXTENSIONS = ['mp4', 'mov', 'avi', 'webm'];
+
+// Generated (not uploaded) avatar — an initial on a deterministic color
+// pulled from the app's own accent palette, so no photo upload/storage is
+// needed and every user still gets a visually distinct badge.
+const AVATAR_COLORS = ['var(--pink)', 'var(--green)', 'var(--amber)'];
+const avatarFor = (email) => {
+  const letter = (email || '?').charAt(0).toUpperCase();
+  let hash = 0;
+  for (let i = 0; i < (email || '').length; i++) hash = email.charCodeAt(i) + ((hash << 5) - hash);
+  return { letter, color: AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length] };
+};
 
 function Dashboard({ onLogout }) {
   const [mediaType, setMediaType] = useState('image');
@@ -12,12 +23,20 @@ function Dashboard({ onLogout }) {
   const [file, setFile] = useState(null);
   const [fileName, setFileName] = useState('');
   const [result, setResult] = useState(null);
+  const [selectedFrame, setSelectedFrame] = useState(null);
   const [error, setError] = useState('');
   const [history, setHistory] = useState([]);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(false);
   const [downloadingId, setDownloadingId] = useState(null);
   const [confirmingId, setConfirmingId] = useState(null);
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [passwordChangeLoading, setPasswordChangeLoading] = useState(false);
+  const [passwordChangeError, setPasswordChangeError] = useState('');
+  const [passwordChangeSuccess, setPasswordChangeSuccess] = useState('');
 
   const loadHistory = async () => {
     try {
@@ -39,6 +58,7 @@ function Dashboard({ onLogout }) {
     setFile(null);
     setFileName('');
     setResult(null);
+    setSelectedFrame(null);
     setError('');
   };
 
@@ -77,6 +97,7 @@ function Dashboard({ onLogout }) {
     if (!file) return;
     setLoading(true);
     setResult(null);
+    setSelectedFrame(null);
     setError('');
     try {
       const res = mediaType === 'image'
@@ -124,6 +145,26 @@ function Dashboard({ onLogout }) {
     setConfirmingId(null);
   };
 
+  const handleChangePassword = async () => {
+    setPasswordChangeError('');
+    setPasswordChangeSuccess('');
+    if (newPassword !== confirmNewPassword) {
+      setPasswordChangeError("New password and confirmation don't match.");
+      return;
+    }
+    setPasswordChangeLoading(true);
+    try {
+      await changePassword(currentPassword, newPassword);
+      setPasswordChangeSuccess('Password updated successfully.');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+    } catch (err) {
+      setPasswordChangeError(getErrorMessage(err, 'Could not update your password. Please try again.'));
+    }
+    setPasswordChangeLoading(false);
+  };
+
   const handleLogout = () => {
     localStorage.removeItem('token');
     onLogout();
@@ -161,6 +202,12 @@ function Dashboard({ onLogout }) {
   };
 
   const sigLabel = (key) => key.replace('_', '-').toUpperCase();
+
+  const formatFileSize = (bytes) => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
 
   const verdictOptionsFor = (item) => {
     if (item.media_type === 'image') return ['REAL', 'FAKE'];
@@ -259,11 +306,69 @@ function Dashboard({ onLogout }) {
         >
           <h2>Your Profile</h2>
 
-          <div className="profile-meta">
-            <span>{stats.email}</span>
-            <span className="profile-meta-dot">·</span>
-            <span>Member since {new Date(stats.member_since).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>
+          <div className="profile-header-row">
+            <div className="profile-avatar" style={{ background: avatarFor(stats.email).color }}>
+              {avatarFor(stats.email).letter}
+            </div>
+            <div className="profile-meta">
+              <span>{stats.email}</span>
+              <span className="profile-meta-dot">·</span>
+              <span>Member since {new Date(stats.member_since).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>
+              <button
+                type="button"
+                className="profile-password-toggle"
+                onClick={() => {
+                  setShowPasswordForm(!showPasswordForm);
+                  setPasswordChangeError('');
+                  setPasswordChangeSuccess('');
+                }}
+              >
+                <Lock size={12} style={{ verticalAlign: -1, marginRight: 4 }} />
+                {showPasswordForm ? 'Cancel' : 'Change Password'}
+              </button>
+            </div>
           </div>
+
+          <AnimatePresence>
+            {showPasswordForm && (
+              <motion.div
+                className="profile-password-form"
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+              >
+                <input
+                  type="password"
+                  placeholder="Current password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                />
+                <input
+                  type="password"
+                  placeholder="New password (min 8 characters)"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                />
+                <input
+                  type="password"
+                  placeholder="Confirm new password"
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                />
+                {passwordChangeError && <div className="error-message">{passwordChangeError}</div>}
+                {passwordChangeSuccess && <div className="profile-password-success">{passwordChangeSuccess}</div>}
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={handleChangePassword}
+                  disabled={passwordChangeLoading || !currentPassword || !newPassword || !confirmNewPassword}
+                >
+                  {passwordChangeLoading && <span className="spinner" />}
+                  {passwordChangeLoading ? 'Updating...' : 'Update Password'}
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           <div className="profile-stat-grid">
             <div className="profile-stat">
@@ -523,13 +628,18 @@ function Dashboard({ onLogout }) {
                     <p>{result.explanation}</p>
                     {result.timeline && result.timeline.length > 0 && (
                       <div className="frame-timeline">
-                        <div className="frame-timeline-label">Frame-by-frame timeline</div>
+                        <div className="frame-timeline-label">
+                          Frame-by-frame timeline
+                          <span className="frame-timeline-hint">click a frame to inspect it below</span>
+                        </div>
                         <div className="timeline-track">
                           {result.timeline.map((entry, i) => (
                             <div
                               key={i}
-                              className={`timeline-seg ${timelineBucket(entry.fake_pct)}`}
-                              title={`${formatTimestamp(entry.time)} — ${timelineLabel(entry.fake_pct)} (${entry.fake_pct}% fake signal)`}
+                              className={`timeline-seg ${timelineBucket(entry.fake_pct)} ${selectedFrame === entry ? 'selected' : ''}`}
+                              title={`${formatTimestamp(entry.time)} — ${timelineLabel(entry.fake_pct)} (${entry.fake_pct}% fake signal) — click to inspect`}
+                              onClick={() => entry.heatmap_path && setSelectedFrame(entry)}
+                              role={entry.heatmap_path ? 'button' : undefined}
                             />
                           ))}
                         </div>
@@ -619,17 +729,67 @@ function Dashboard({ onLogout }) {
                         </p>
                       )}
                     </div>
+                    {result.analysis_meta && (
+                      <div className="analysis-meta-block">
+                        <div className="frame-timeline-label">Analysis info</div>
+                        <ul className="metadata-list">
+                          {result.analysis_meta.model_version && (
+                            <li>
+                              <span className="metadata-key">Model Version</span>
+                              <span className="metadata-value">{result.analysis_meta.model_version}</span>
+                            </li>
+                          )}
+                          {result.analysis_meta.duration_seconds != null && (
+                            <li>
+                              <span className="metadata-key">Processing Time</span>
+                              <span className="metadata-value">{result.analysis_meta.duration_seconds.toFixed(2)}s</span>
+                            </li>
+                          )}
+                          {result.analysis_meta.file_size_bytes != null && (
+                            <li>
+                              <span className="metadata-key">File Size</span>
+                              <span className="metadata-value">{formatFileSize(result.analysis_meta.file_size_bytes)}</span>
+                            </li>
+                          )}
+                          {result.analysis_meta.face_count != null && (
+                            <li>
+                              <span className="metadata-key">Faces Detected</span>
+                              <span className="metadata-value">{result.analysis_meta.face_count}</span>
+                            </li>
+                          )}
+                          {result.analysis_meta.report_download_count > 0 && (
+                            <li>
+                              <span className="metadata-key">Report Downloads</span>
+                              <span className="metadata-value">{result.analysis_meta.report_download_count}</span>
+                            </li>
+                          )}
+                        </ul>
+                      </div>
+                    )}
                     {result.heatmap_path && (
                       <>
                         <div className="heatmap-frame">
                           <div className="heatmap-frame-header">
-                            <span>GRAD-CAM &middot; FOCUS REGION</span>
-                            <span className="rec"><span className="rec-dot" />ANALYZED</span>
+                            <span>
+                              GRAD-CAM &middot; {selectedFrame ? `FRAME AT ${formatTimestamp(selectedFrame.time)}` : 'FOCUS REGION'}
+                            </span>
+                            {selectedFrame ? (
+                              <button type="button" className="heatmap-frame-reset" onClick={() => setSelectedFrame(null)}>
+                                &larr; back to most suspicious frame
+                              </button>
+                            ) : (
+                              <span className="rec"><span className="rec-dot" />ANALYZED</span>
+                            )}
                           </div>
-                          <img src={heatmapUrl(result.heatmap_path)} alt="Detection heatmap" />
+                          <img
+                            src={heatmapUrl(selectedFrame ? selectedFrame.heatmap_path : result.heatmap_path)}
+                            alt="Detection heatmap"
+                          />
                         </div>
                         <p className="heatmap-caption">
-                          Highlighted (warm-colored) regions show where the model focused most when making its decision.
+                          {selectedFrame
+                            ? `Showing what the model focused on at ${formatTimestamp(selectedFrame.time)} (${timelineLabel(selectedFrame.fake_pct)}, ${selectedFrame.fake_pct}% fake signal). Click another frame above, or reset to the most suspicious one.`
+                            : 'Highlighted (warm-colored) regions show where the model focused most when making its decision. Click any frame above to inspect it individually.'}
                         </p>
                       </>
                     )}

@@ -30,6 +30,7 @@ class UploadOut(BaseModel):
     timeline: Optional[List[Dict]] = None
     file_metadata: Optional[Dict] = None
     provenance: Optional[Dict] = None
+    analysis_meta: Optional[Dict] = None
     uploaded_at: datetime
     user_feedback: Optional[str] = None
     review_status: Optional[str] = None
@@ -40,6 +41,10 @@ class UploadOut(BaseModel):
 
 class ConfirmVerdictRequest(BaseModel):
     verdict: str
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
 
 class DailyActivity(BaseModel):
     date: str

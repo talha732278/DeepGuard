@@ -5,7 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import Response
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
-import hashlib, json, os, shutil, torch, torch.nn as nn
+import hashlib, json, os, shutil, time, torch, torch.nn as nn
 from datetime import datetime
 from torchvision import transforms, models as tv_models
 from PIL import Image, UnidentifiedImageError
@@ -75,6 +75,10 @@ if "uploads" in _inspector.get_table_names():
         with engine.connect() as conn:
             conn.execute(text("ALTER TABLE uploads ADD COLUMN provenance JSON"))
             conn.commit()
+    if "analysis_meta" not in existing_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE uploads ADD COLUMN analysis_meta JSON"))
+            conn.commit()
 
 app = FastAPI()
 
@@ -140,11 +144,29 @@ class TemporalClassifier(nn.Module):
         h = self.dropout(h_n.squeeze(0))
         return self.fc(h)
 
-image_model = load_model("../checkpoints/best_model.pth", 2)
-manipulation_model = load_model("../checkpoints_video_v2/best_model.pth", 3)
-synthetic_model = load_model("../checkpoints_video_synthetic/best_model.pth", 2)
+def _model_version(path):
+    """Derived from the checkpoint file's own last-modified date rather
+    than a manually maintained version string — automatically reflects
+    the real retrain date with no risk of someone forgetting to bump a
+    constant when a model is retrained. Returns None if the checkpoint
+    isn't present (matches load_model's own defensive None pattern)."""
+    if not os.path.exists(path):
+        return None
+    return datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d")
 
-manipulation_feature_extractor = load_feature_extractor("../checkpoints_video_v2/best_model.pth")
+IMAGE_MODEL_PATH = "../checkpoints/best_model.pth"
+MANIPULATION_MODEL_PATH = "../checkpoints_video_v2/best_model.pth"
+SYNTHETIC_MODEL_PATH = "../checkpoints_video_synthetic/best_model.pth"
+
+image_model = load_model(IMAGE_MODEL_PATH, 2)
+manipulation_model = load_model(MANIPULATION_MODEL_PATH, 3)
+synthetic_model = load_model(SYNTHETIC_MODEL_PATH, 2)
+
+IMAGE_MODEL_VERSION = _model_version(IMAGE_MODEL_PATH)
+MANIPULATION_MODEL_VERSION = _model_version(MANIPULATION_MODEL_PATH)
+SYNTHETIC_MODEL_VERSION = _model_version(SYNTHETIC_MODEL_PATH)
+
+manipulation_feature_extractor = load_feature_extractor(MANIPULATION_MODEL_PATH)
 
 _temporal_gru_path = "../checkpoints_video_v2_temporal/best_model.pth"
 if os.path.exists(_temporal_gru_path):
@@ -208,14 +230,17 @@ def _quality_metrics(pil_image):
         "std_brightness": float(gray.std()),
     }
 
-def _has_face(pil_image):
-    """True if YuNet finds at least one face in this frame. Only called
+def _face_count(pil_image):
+    """How many faces YuNet finds in this frame (0 if none). Only called
     when face_detector is confirmed non-None by the caller."""
     img = cv2.cvtColor(np.array(pil_image.convert("RGB")), cv2.COLOR_RGB2BGR)
     height, width = img.shape[:2]
     face_detector.setInputSize((width, height))
     _, faces = face_detector.detect(img)
-    return faces is not None and len(faces) > 0
+    return len(faces) if faces is not None else 0
+
+def _has_face(pil_image):
+    return _face_count(pil_image) > 0
 
 def assess_image_quality(pil_image):
     """Returns a short, honest reason the image can't be analyzed reliably
@@ -676,10 +701,33 @@ def analyze_deepfake(frames, filename):
     worst_idx = manip_scores[manip_verdict].index(max(manip_scores[manip_verdict]))
     worst_frame = frames[worst_idx][0]
 
-    heatmap_filename = f"heatmap_{filename}.jpg"
-    heatmap_path = os.path.join(UPLOAD_DIR, heatmap_filename)
-    heatmap_info = generate_heatmap(manipulation_model, worst_frame, class_index, heatmap_path)
+    # A heatmap for EVERY sampled frame, not just the worst one — lets a
+    # user click any timestamp in the frame-level timeline and see what
+    # the model focused on right there, not only at its single most-
+    # suspicious moment. Real cost, not free: up to 10 Grad-CAM
+    # generations per video instead of 1 (see analysis_meta.duration_seconds
+    # for the measured impact). Each frame is only ever run through
+    # generate_heatmap once — the worst frame's result is reused for the
+    # main heatmap_path/explanation rather than recomputed.
+    heatmap_info = None
+    frame_heatmap_paths = []
+    for i, (frame_img, _t) in enumerate(frames):
+        frame_heatmap_path = os.path.join(UPLOAD_DIR, f"heatmap_{filename}_frame{i}.jpg")
+        info = generate_heatmap(manipulation_model, frame_img, class_index, frame_heatmap_path)
+        frame_heatmap_paths.append(frame_heatmap_path)
+        if i == worst_idx:
+            heatmap_info = info
+    heatmap_path = frame_heatmap_paths[worst_idx]
+    for entry, path in zip(timeline, frame_heatmap_paths):
+        entry["heatmap_path"] = path
+
     explanation = build_explanation(final_verdict, heatmap_info, quality_issue)
+    # Same frame the main heatmap is generated from, so the face count
+    # shown to the user always matches "the frame you're looking at" by
+    # default — not a second, separately-chosen frame, and not an extra
+    # detector pass on top of the one assess_video_quality already ran for
+    # the presence gate above.
+    face_count = _face_count(worst_frame) if face_detector is not None else None
 
     return {
         "verdict": final_verdict,
@@ -688,6 +736,7 @@ def analyze_deepfake(frames, filename):
         "explanation": explanation,
         "class_scores": {c: round(manip_avg[c] * 100, 2) for c in MANIPULATION_CLASSES},
         "timeline": timeline,
+        "face_count": face_count,
     }
 
 def analyze_ai_generated_video(frames, filename):
@@ -712,9 +761,21 @@ def analyze_ai_generated_video(frames, filename):
     worst_idx = synth_scores.index(max(synth_scores))
     worst_frame = frames[worst_idx][0]
 
-    heatmap_filename = f"heatmap_{filename}.jpg"
-    heatmap_path = os.path.join(UPLOAD_DIR, heatmap_filename)
-    heatmap_info = generate_heatmap(synthetic_model, worst_frame, class_index, heatmap_path)
+    # Per-frame heatmaps for the interactive timeline — see the matching
+    # comment in analyze_deepfake for the real storage/compute cost this
+    # carries and why the worst frame's result is reused, not recomputed.
+    heatmap_info = None
+    frame_heatmap_paths = []
+    for i, (frame_img, _t) in enumerate(frames):
+        frame_heatmap_path = os.path.join(UPLOAD_DIR, f"heatmap_{filename}_frame{i}.jpg")
+        info = generate_heatmap(synthetic_model, frame_img, class_index, frame_heatmap_path)
+        frame_heatmap_paths.append(frame_heatmap_path)
+        if i == worst_idx:
+            heatmap_info = info
+    heatmap_path = frame_heatmap_paths[worst_idx]
+    for entry, path in zip(timeline, frame_heatmap_paths):
+        entry["heatmap_path"] = path
+
     explanation = build_explanation(final_verdict, heatmap_info, quality_issue)
 
     return {
@@ -748,9 +809,34 @@ def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depend
     token = auth.create_access_token({"sub": user.email})
     return {"access_token": token, "token_type": "bearer"}
 
+MIN_PASSWORD_LENGTH = 8
+
+@app.post("/me/change-password")
+def change_password(payload: schemas.ChangePasswordRequest, db: Session = Depends(get_db),
+                     current_user: models.User = Depends(auth.get_current_user)):
+    """Real, working password change — verifies the current password
+    before accepting a new one, same hashing path as signup/login. Note:
+    existing JWTs stay valid until they naturally expire (7 days) since
+    they carry no password-version claim — a leaked-and-still-valid old
+    token isn't invalidated by this alone. Out of scope for now; would
+    need a token-revocation mechanism to fully close that gap."""
+    if not auth.verify_password(payload.current_password, current_user.hashed_password):
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    if len(payload.new_password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=400,
+            detail=f"New password must be at least {MIN_PASSWORD_LENGTH} characters.",
+        )
+    if auth.verify_password(payload.new_password, current_user.hashed_password):
+        raise HTTPException(status_code=400, detail="New password must be different from your current password.")
+    current_user.hashed_password = auth.hash_password(payload.new_password)
+    db.commit()
+    return {"detail": "Password updated successfully."}
+
 @app.post("/analyze/image", response_model=schemas.UploadOut)
 def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(get_db),
                             current_user: models.User = Depends(auth.get_current_user)):
+    started_at = time.monotonic()
     file_path = os.path.join(UPLOAD_DIR, file.filename)
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
@@ -780,12 +866,18 @@ def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(g
     file_metadata = extract_image_metadata(file_path)
     provenance = extract_c2pa_provenance(file_path)
     review_status = compute_review_status(verdict)
+    analysis_meta = {
+        "model_version": IMAGE_MODEL_VERSION,
+        "duration_seconds": round(time.monotonic() - started_at, 2),
+        "file_size_bytes": os.path.getsize(file_path),
+    }
 
     record = models.Upload(user_id=current_user.id, file_path=file_path, media_type="image",
                             detection_type="ai_generated", verdict=verdict, confidence=confidence,
                             class_scores=class_scores,
                             heatmap_path=heatmap_path, explanation=explanation, file_hash=file_hash,
-                            file_metadata=file_metadata, provenance=provenance, review_status=review_status)
+                            file_metadata=file_metadata, provenance=provenance, review_status=review_status,
+                            analysis_meta=analysis_meta)
     db.add(record)
     db.commit()
     db.refresh(record)
@@ -797,6 +889,7 @@ VIDEO_DETECTION_TYPES = {"deepfake", "ai_generated"}
 def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = Form(...),
                             db: Session = Depends(get_db),
                             current_user: models.User = Depends(auth.get_current_user)):
+    started_at = time.monotonic()
     if detection_type not in VIDEO_DETECTION_TYPES:
         raise HTTPException(
             status_code=400,
@@ -837,6 +930,12 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
         video_metadata = {**(video_metadata or {}), **creation_metadata}
     provenance = extract_c2pa_provenance(file_path)
     review_status = compute_review_status(results["verdict"])
+    analysis_meta = {
+        "model_version": MANIPULATION_MODEL_VERSION if detection_type == "deepfake" else SYNTHETIC_MODEL_VERSION,
+        "duration_seconds": round(time.monotonic() - started_at, 2),
+        "file_size_bytes": os.path.getsize(file_path),
+        "face_count": results.get("face_count"),  # only set for the deepfake/face-swap check
+    }
 
     record = models.Upload(
         user_id=current_user.id, file_path=file_path, media_type="video",
@@ -845,7 +944,7 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
         class_scores=results["class_scores"],
         heatmap_path=results["heatmap_path"], explanation=results["explanation"],
         file_hash=file_hash, timeline=results.get("timeline"), review_status=review_status,
-        file_metadata=video_metadata, provenance=provenance,
+        file_metadata=video_metadata, provenance=provenance, analysis_meta=analysis_meta,
     )
     db.add(record)
     db.commit()
@@ -872,6 +971,14 @@ def download_report(upload_id: int, db: Session = Depends(get_db),
     ).first()
     if not record:
         raise HTTPException(status_code=404, detail="Upload not found")
+
+    # Reassign the whole dict rather than mutate record.analysis_meta in
+    # place — SQLAlchemy doesn't track in-place JSON mutations by default,
+    # so an in-place update here would silently never get committed.
+    meta = dict(record.analysis_meta or {})
+    meta["report_download_count"] = meta.get("report_download_count", 0) + 1
+    record.analysis_meta = meta
+    db.commit()
 
     pdf_bytes = generate_report_pdf(record)
     return Response(
