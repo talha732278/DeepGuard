@@ -8,7 +8,7 @@
 # ML inference (image/video models, Grad-CAM explainability)
 torch==2.13.0
 torchvision==0.28.0
-numpy==2.5.2
+numpy==2.4.6
 Pillow==11.3.0
 grad-cam==1.5.7
 
