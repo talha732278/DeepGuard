@@ -1,0 +1,40 @@
+# Backend API runtime dependencies ONLY — deliberately separate from the
+# root requirements.txt, which also bundles training scripts, the
+# Streamlit prototype, and dataset-acquisition tooling that the API never
+# imports (confirmed by grepping every backend/*.py import, not assumed).
+# Used by the Dockerfile for containerized deployment (Hugging Face
+# Spaces) so the image doesn't pay for torch's training-only neighbors.
+
+# ML inference (image/video models, Grad-CAM explainability)
+torch==2.13.0
+torchvision==0.28.0
+numpy==2.5.2
+Pillow==11.3.0
+grad-cam==1.5.7
+
+# opencv-python-headless, not opencv-python: this server has no GUI/display
+# use at all (VideoCapture, color conversion, Laplacian, the YuNet face
+# detector, imwrite — nothing needs libGL/libSM/X11), and headless avoids
+# needing those system packages in the container image at all. Also
+# matches what's actually resolved in this project's dev venv already
+# (grad-cam pulls in opencv-python-headless as a transitive dependency
+# regardless), so this is behavior parity, not a new variant.
+opencv-python-headless==5.0.0.93
+
+# Backend API framework
+fastapi==0.141.1
+uvicorn==0.52.4
+SQLAlchemy==2.0.52
+psycopg2-binary==2.9.10  # Postgres driver — needed once DATABASE_URL points at Supabase
+pydantic==2.13.5
+python-jose==3.5.0
+passlib==1.7.4
+bcrypt==4.0.1
+python-multipart==0.0.32
+python-dotenv==1.2.3
+
+# Real-data features: PDF reports, video container metadata, C2PA
+# provenance
+reportlab==5.0.1
+hachoir==3.4.0
+c2pa-python==0.37.10

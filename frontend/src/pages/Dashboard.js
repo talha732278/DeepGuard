@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Image as ImageIcon, Film, UploadCloud, LogOut, AlertTriangle, FileDown, HelpCircle, ShieldCheck, Lock } from 'lucide-react';
-import { analyzeImage, analyzeVideo, getMyUploads, getMyStats, downloadReport, confirmVerdict, changePassword, getErrorMessage } from '../api';
+import { analyzeImage, analyzeVideo, getMyUploads, getMyStats, downloadReport, confirmVerdict, changePassword, getErrorMessage, API_URL } from '../api';
 
 const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp'];
 const VIDEO_EXTENSIONS = ['mp4', 'mov', 'avi', 'webm'];
@@ -192,7 +192,7 @@ function Dashboard({ onLogout }) {
   const heatmapUrl = (path) => {
     if (!path) return null;
     const filename = path.split(/[/\\]/).pop();
-    return `http://localhost:8000/uploads/${filename}`;
+    return `${API_URL}/uploads/${filename}`;
   };
 
   const sigKind = (key) => {

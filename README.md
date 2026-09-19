@@ -101,6 +101,16 @@ npm run build   # production build check
 
 CI runs both automatically on every push — see `.github/workflows/ci.yml`. Note the backend suite adapts to whether checkpoints are present: locally (with real weights) all tests run against real inference; in CI (no weights, by design) the model-dependent tests skip cleanly while auth/validation tests still run for real.
 
+## Deployment
+
+Three separate free services, connected rather than bundled onto one box:
+
+- **Frontend** — Vercel, auto-deploys on every push to `main` (no manual step, ever, after the initial connect)
+- **Database + file storage** — Supabase (Postgres + Storage), lives independently of the backend so app redeploys never risk the data — `DATABASE_URL` in `backend/.env` points at it (see `backend/.env.example`; defaults to local SQLite if unset, for local dev)
+- **Backend** — an Oracle Cloud "Always Free" VM, running the FastAPI app directly in a venv via systemd (not Docker — see `Dockerfile` at the repo root, kept as a valid alternative for e.g. Google Cloud Run, but the VM path is simpler to auto-restart and matches exactly how this app has always been run in dev)
+
+Backend deploys are automatic too: `.github/workflows/deploy-backend.yml` SSHes into the VM and runs `deploy/deploy.sh` on every push to `main` that touches `backend/**`, restarting the service and health-checking it before declaring success. One-time VM bootstrap is `deploy/setup-vm.sh` — see the comments in that file and in `deploy/deploy.sh` for exactly what's automatic versus what's a deliberate manual step (notably: retraining a model and copying up a new checkpoint is *never* automatic — `checkpoints*/` are `.gitignore`'d on purpose, so a code deploy can never silently swap a model out from under you).
+
 ## API overview
 
 | Endpoint | Method | Auth | Purpose |

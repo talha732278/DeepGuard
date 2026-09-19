@@ -1,6 +1,10 @@
 import axios from 'axios';
 
-const API_URL = 'http://localhost:8000';
+// Create React App only embeds env vars prefixed REACT_APP_ into the
+// build, and only at build time — set REACT_APP_API_URL when building
+// for production (e.g. in Vercel's project settings) to point at the
+// real deployed backend instead of localhost.
+export const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
 
 export const signup = (email, password) =>
   axios.post(`${API_URL}/signup`, { email, password });

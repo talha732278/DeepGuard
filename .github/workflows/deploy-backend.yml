@@ -1,0 +1,24 @@
+name: Deploy backend to Oracle VM
+
+# Only runs for changes that actually affect the backend — a frontend-only
+# or docs-only commit shouldn't pay the cost of a backend restart (a real,
+# if brief, gap while models reload into memory).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "deploy/**"
+      - ".github/workflows/deploy-backend.yml"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: SSH in and run deploy.sh on the VM
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          script: /opt/deepguard/app/deploy/deploy.sh
