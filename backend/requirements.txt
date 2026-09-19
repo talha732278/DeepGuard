@@ -5,9 +5,15 @@
 # Used by the Dockerfile for containerized deployment (Hugging Face
 # Spaces) so the image doesn't pay for torch's training-only neighbors.
 
-# ML inference (image/video models, Grad-CAM explainability)
-torch==2.13.0
-torchvision==0.28.0
+# ML inference (image/video models, Grad-CAM explainability). CPU-only
+# build explicitly, via the +cpu suffix + PyTorch's own CPU wheel index —
+# a bare `torch==` pin resolves to the full CUDA build on Linux (unlike
+# Windows, where the default PyPI wheel already happens to be CPU-only),
+# pulling in several GB of unused nvidia-cuda-*/cudnn/cublas packages on
+# a server with no GPU at all.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.13.0+cpu
+torchvision==0.28.0+cpu
 numpy==2.4.6
 Pillow==11.3.0
 grad-cam==1.5.7
