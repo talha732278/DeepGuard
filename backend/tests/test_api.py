@@ -1249,6 +1249,7 @@ def test_download_report_for_signed_image_includes_provenance_without_error(tmp_
     assert len(resp.content) > 1000
 
 
+@pytest.mark.skipif(not os.path.exists(DEEPFAKE_VIDEO), reason="sample video not present on this machine")
 def test_download_report_for_video_includes_timeline_without_error():
     """The PDF generator has a frame-timeline section that only videos hit —
     make sure it doesn't crash when timeline data is actually present."""
