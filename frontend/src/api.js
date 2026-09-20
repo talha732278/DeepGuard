@@ -6,8 +6,14 @@ import axios from 'axios';
 // real deployed backend instead of localhost.
 export const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
 
-export const signup = (email, password) =>
-  axios.post(`${API_URL}/signup`, { email, password });
+export const signup = (email, username, password) =>
+  axios.post(`${API_URL}/signup`, { email, username, password });
+
+export const verifyEmail = (token) =>
+  axios.post(`${API_URL}/verify-email`, { token });
+
+export const resendVerification = (email) =>
+  axios.post(`${API_URL}/resend-verification`, { email });
 
 export const login = async (email, password) => {
   const form = new URLSearchParams();

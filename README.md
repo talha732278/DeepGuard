@@ -74,6 +74,8 @@ cp .env.example .env   # then set a real JWT_SECRET_KEY (command is in the file)
 python -m uvicorn main:app --reload --port 8000
 ```
 
+Signup requires email verification before a new account can log in. `RESEND_API_KEY` (see `backend/.env.example`) sends the real verification email via [Resend](https://resend.com); without it, the backend just logs the verification link to the console instead — fine for local dev, but real signups in production need a key set. Without a custom domain verified on Resend, its sandbox sender can only deliver to the email on the Resend account itself.
+
 The backend expects trained checkpoints at `checkpoints/`, `checkpoints_video_v2/`, `checkpoints_video_v2_temporal/`, and `checkpoints_video_synthetic/` (relative to the project root) — these are gitignored (hundreds of MB, not suited to git). Without them, the server still starts, but returns a `503` on analysis endpoints instead of crashing (this is what lets CI run without them — see `MODEL_CARD.md` and `backend/tests/test_api.py`).
 
 ### 2. Frontend
@@ -115,7 +117,9 @@ Backend deploys are automatic too: `.github/workflows/deploy-backend.yml` SSHes 
 
 | Endpoint | Method | Auth | Purpose |
 |---|---|---|---|
-| `/signup`, `/login` | POST | — | Account creation, JWT issuance |
+| `/signup`, `/login` | POST | — | Account creation, JWT issuance (login requires a verified email) |
+| `/verify-email` | POST | — | Consume a signup verification token, marks the account verified |
+| `/resend-verification` | POST | — | Re-send the verification email for an unverified account |
 | `/analyze/image` | POST | ✅ | AI-generated-image detection |
 | `/analyze/video` | POST | ✅ | `detection_type` = `deepfake` or `ai_generated` |
 | `/my-uploads` | GET | ✅ | Per-user analysis history |

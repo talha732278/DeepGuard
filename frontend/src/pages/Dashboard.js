@@ -311,6 +311,8 @@ function Dashboard({ onLogout }) {
               {avatarFor(stats.email).letter}
             </div>
             <div className="profile-meta">
+              <span>@{stats.username}</span>
+              <span className="profile-meta-dot">·</span>
               <span>{stats.email}</span>
               <span className="profile-meta-dot">·</span>
               <span>Member since {new Date(stats.member_since).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>

@@ -1,16 +1,26 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from datetime import datetime
 from typing import Optional, Dict, List
 
+USERNAME_PATTERN = r'^[A-Za-z0-9_]{3,32}$'
+
 class UserCreate(BaseModel):
     email: str
+    username: str = Field(pattern=USERNAME_PATTERN)
     password: str
 
 class UserOut(BaseModel):
     id: int
     email: str
+    username: str
     class Config:
         from_attributes = True
+
+class VerifyEmailRequest(BaseModel):
+    token: str
+
+class ResendVerificationRequest(BaseModel):
+    email: str
 
 class Token(BaseModel):
     access_token: str
@@ -56,6 +66,7 @@ class DuplicateFile(BaseModel):
 
 class UserStatsOut(BaseModel):
     email: str
+    username: str
     member_since: datetime
     total_scans: int
     images_checked: int

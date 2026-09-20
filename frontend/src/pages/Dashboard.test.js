@@ -16,6 +16,7 @@ jest.mock('../api', () => ({
 
 const emptyStats = {
   email: 'user@example.com',
+  username: 'testuser',
   member_since: '2026-01-01T00:00:00',
   total_scans: 0,
   images_checked: 0,
@@ -798,6 +799,7 @@ test('profile card shows real totals, verdict breakdown, and trust signals from 
   renderDashboard();
   expect(await screen.findByText('Your Profile')).toBeInTheDocument();
   expect(screen.getByText('user@example.com')).toBeInTheDocument();
+  expect(screen.getByText('@testuser')).toBeInTheDocument();
   expect(screen.getByText('5')).toBeInTheDocument(); // total scans
   expect(screen.getByText('87.5%')).toBeInTheDocument();
   expect(screen.getByText('REAL 2')).toBeInTheDocument();

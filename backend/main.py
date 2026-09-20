@@ -5,8 +5,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import Response
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
-import hashlib, json, os, shutil, time, torch, torch.nn as nn
-from datetime import datetime
+import hashlib, json, os, secrets, shutil, time, torch, torch.nn as nn
+from datetime import datetime, timedelta
+from urllib import request as urllib_request, error as urllib_error
 from torchvision import transforms, models as tv_models
 from PIL import Image, UnidentifiedImageError
 from PIL.ExifTags import TAGS, GPSTAGS
@@ -78,6 +79,47 @@ if "uploads" in _inspector.get_table_names():
     if "analysis_meta" not in existing_cols:
         with engine.connect() as conn:
             conn.execute(text("ALTER TABLE uploads ADD COLUMN analysis_meta JSON"))
+            conn.commit()
+
+if "users" in _inspector.get_table_names():
+    existing_user_cols = {c["name"] for c in _inspector.get_columns("users")}
+    if "username" not in existing_user_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE users ADD COLUMN username VARCHAR"))
+            conn.commit()
+        # Backfill accounts that predate usernames with a derived, unique
+        # placeholder so existing logins keep working without being forced
+        # through a "set your username" flow that was never asked for.
+        with engine.connect() as conn:
+            rows = conn.execute(text("SELECT id, email FROM users WHERE username IS NULL")).fetchall()
+            taken = set()
+            for row in rows:
+                base = "".join(ch for ch in row.email.split("@")[0] if ch.isalnum() or ch == "_")[:28] or "user"
+                candidate, suffix = base, 0
+                while candidate in taken:
+                    suffix += 1
+                    candidate = f"{base}{suffix}"
+                taken.add(candidate)
+                conn.execute(text("UPDATE users SET username = :username WHERE id = :id"), {"username": candidate, "id": row.id})
+            conn.commit()
+        with engine.connect() as conn:
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username_unique ON users (username)"))
+            conn.commit()
+    if "is_verified" not in existing_user_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE users ADD COLUMN is_verified BOOLEAN"))
+            # Accounts created before email verification existed are
+            # grandfathered in as verified — otherwise every existing user
+            # would be locked out of login the moment this deploys.
+            conn.execute(text("UPDATE users SET is_verified = :v WHERE is_verified IS NULL"), {"v": True})
+            conn.commit()
+    if "verification_token_hash" not in existing_user_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE users ADD COLUMN verification_token_hash VARCHAR"))
+            conn.commit()
+    if "verification_token_expires" not in existing_user_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE users ADD COLUMN verification_token_expires DATETIME"))
             conn.commit()
 
 app = FastAPI()
@@ -342,6 +384,7 @@ def compute_user_stats(user, uploads):
 
     return {
         "email": user.email,
+        "username": user.username,
         "member_since": user.created_at,
         "total_scans": len(uploads),
         "images_checked": len(images),
@@ -790,15 +833,68 @@ def analyze_ai_generated_video(frames, filename):
         "timeline": timeline,
     }
 
+RESEND_API_KEY = os.getenv("RESEND_API_KEY")
+RESEND_FROM_EMAIL = os.getenv("RESEND_FROM_EMAIL", "onboarding@resend.dev")
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+VERIFICATION_TOKEN_TTL_HOURS = 24
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+def _send_verification_email(to_email: str, token: str):
+    """Best-effort send via Resend's REST API (stdlib urllib — no new
+    dependency). A failed/skipped send never breaks signup itself; the
+    user can always request a fresh link via /resend-verification."""
+    verify_url = f"{FRONTEND_URL.rstrip('/')}/verify-email?token={token}"
+    if not RESEND_API_KEY:
+        # Mirrors the JWT_SECRET_KEY dev-mode warning in auth.py: no real
+        # email infra configured locally, so the link is just logged
+        # instead of silently vanishing.
+        print(f"DEV MODE: RESEND_API_KEY not set — verification link for {to_email}: {verify_url}")
+        return
+    body = json.dumps({
+        "from": RESEND_FROM_EMAIL,
+        "to": [to_email],
+        "subject": "Verify your DeepGuard account",
+        "html": (
+            f"<p>Welcome to DeepGuard. Click the link below to verify your email address:</p>"
+            f"<p><a href=\"{verify_url}\">{verify_url}</a></p>"
+            f"<p>This link expires in {VERIFICATION_TOKEN_TTL_HOURS} hours.</p>"
+        ),
+    }).encode()
+    req = urllib_request.Request(
+        "https://api.resend.com/emails", data=body, method="POST",
+        headers={"Authorization": f"Bearer {RESEND_API_KEY}", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib_request.urlopen(req, timeout=10) as resp:
+            resp.read()
+    except urllib_error.URLError as e:
+        print(f"WARNING: failed to send verification email to {to_email}: {e}")
+
+def _issue_verification_token(user: models.User, db: Session):
+    token = secrets.token_urlsafe(32)
+    user.verification_token_hash = _hash_token(token)
+    user.verification_token_expires = datetime.utcnow() + timedelta(hours=VERIFICATION_TOKEN_TTL_HOURS)
+    db.commit()
+    _send_verification_email(user.email, token)
+
 @app.post("/signup", response_model=schemas.UserOut)
 def signup(user: schemas.UserCreate, db: Session = Depends(get_db)):
     existing = db.query(models.User).filter(models.User.email == user.email).first()
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
-    new_user = models.User(email=user.email, hashed_password=auth.hash_password(user.password))
+    existing_username = db.query(models.User).filter(models.User.username == user.username).first()
+    if existing_username:
+        raise HTTPException(status_code=400, detail="Username already taken")
+    new_user = models.User(
+        email=user.email, username=user.username,
+        hashed_password=auth.hash_password(user.password), is_verified=False,
+    )
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
+    _issue_verification_token(new_user, db)
     return new_user
 
 @app.post("/login", response_model=schemas.Token)
@@ -806,8 +902,41 @@ def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depend
     user = db.query(models.User).filter(models.User.email == form_data.username).first()
     if not user or not auth.verify_password(form_data.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Incorrect email or password")
+    if not user.is_verified:
+        raise HTTPException(
+            status_code=403,
+            detail="Please verify your email before logging in. Check your inbox for the verification link.",
+        )
     token = auth.create_access_token({"sub": user.email})
     return {"access_token": token, "token_type": "bearer"}
+
+@app.post("/verify-email")
+def verify_email(payload: schemas.VerifyEmailRequest, db: Session = Depends(get_db)):
+    """Deliberately idempotent: the token is NOT cleared on success, only
+    checked against expiry. Email verification links are routinely
+    pre-fetched by corporate mail-security scanners (Safe Links, Proofpoint,
+    etc.) and hit twice by React StrictMode's double effect-invoke in dev —
+    both would 400 on a second, legitimate click if the token were burned
+    after one use. The token still expires naturally after
+    VERIFICATION_TOKEN_TTL_HOURS, and re-verifying just re-confirms a
+    boolean rather than granting any access, so replay risk is low."""
+    token_hash = _hash_token(payload.token)
+    user = db.query(models.User).filter(models.User.verification_token_hash == token_hash).first()
+    if not user or not user.verification_token_expires or user.verification_token_expires < datetime.utcnow():
+        raise HTTPException(status_code=400, detail="This verification link is invalid or has expired.")
+    user.is_verified = True
+    db.commit()
+    return {"detail": "Email verified successfully. You can now log in."}
+
+@app.post("/resend-verification")
+def resend_verification(payload: schemas.ResendVerificationRequest, db: Session = Depends(get_db)):
+    user = db.query(models.User).filter(models.User.email == payload.email).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="No account found with that email.")
+    if user.is_verified:
+        return {"detail": "This account is already verified — you can log in."}
+    _issue_verification_token(user, db)
+    return {"detail": "Verification email sent. Check your inbox."}
 
 MIN_PASSWORD_LENGTH = 8
 

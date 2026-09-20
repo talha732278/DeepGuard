@@ -181,10 +181,31 @@ def _unique_email(tag):
     return f"pytest_{tag}_{os.urandom(4).hex()}@example.com"
 
 
+def _unique_username(tag):
+    return f"{tag}_{os.urandom(4).hex()}"
+
+
+def _mark_verified(email):
+    """Real email delivery isn't available in tests (no RESEND_API_KEY),
+    so integration tests that need a logged-in user verify the account
+    directly in the DB, same pattern as _force_review_status — the
+    verification-link mechanics themselves are covered separately by the
+    /verify-email and /resend-verification tests below."""
+    db = SessionLocal()
+    try:
+        user = db.query(models.User).filter(models.User.email == email).first()
+        user.is_verified = True
+        db.commit()
+    finally:
+        db.close()
+
+
 def _signup_and_login(tag="user", password="TestPass123"):
     email = _unique_email(tag)
-    resp = client.post("/signup", json={"email": email, "password": password})
+    username = _unique_username(tag)
+    resp = client.post("/signup", json={"email": email, "username": username, "password": password})
     assert resp.status_code == 200, resp.text
+    _mark_verified(email)
     resp = client.post("/login", data={"username": email, "password": password})
     assert resp.status_code == 200, resp.text
     token = resp.json()["access_token"]
@@ -218,17 +239,143 @@ def test_signup_then_login_succeeds():
 
 def test_signup_duplicate_email_rejected():
     email = _unique_email("dup")
-    resp1 = client.post("/signup", json={"email": email, "password": "abc12345"})
+    resp1 = client.post("/signup", json={"email": email, "username": _unique_username("dup"), "password": "abc12345"})
     assert resp1.status_code == 200
-    resp2 = client.post("/signup", json={"email": email, "password": "abc12345"})
+    resp2 = client.post("/signup", json={"email": email, "username": _unique_username("dup"), "password": "abc12345"})
     assert resp2.status_code == 400
+
+
+def test_signup_duplicate_username_rejected():
+    username = _unique_username("dupname")
+    resp1 = client.post("/signup", json={"email": _unique_email("dupname"), "username": username, "password": "abc12345"})
+    assert resp1.status_code == 200
+    resp2 = client.post("/signup", json={"email": _unique_email("dupname"), "username": username, "password": "abc12345"})
+    assert resp2.status_code == 400
+    assert "username" in resp2.json()["detail"].lower()
+
+
+@pytest.mark.parametrize("bad_username", ["ab", "a" * 33, "has space", "has-dash", "has.dot"])
+def test_signup_rejects_invalid_username(bad_username):
+    resp = client.post(
+        "/signup",
+        json={"email": _unique_email("badname"), "username": bad_username, "password": "abc12345"},
+    )
+    assert resp.status_code == 422
 
 
 def test_login_wrong_password_rejected():
     email = _unique_email("wrongpw")
-    client.post("/signup", json={"email": email, "password": "correct-password"})
+    client.post("/signup", json={"email": email, "username": _unique_username("wrongpw"), "password": "correct-password"})
+    _mark_verified(email)
     resp = client.post("/login", data={"username": email, "password": "wrong-password"})
     assert resp.status_code == 401
+
+
+def test_login_blocked_before_email_verification():
+    email = _unique_email("unverified")
+    resp = client.post(
+        "/signup",
+        json={"email": email, "username": _unique_username("unverified"), "password": "TestPass123"},
+    )
+    assert resp.status_code == 200
+    resp = client.post("/login", data={"username": email, "password": "TestPass123"})
+    assert resp.status_code == 403
+    assert "verify" in resp.json()["detail"].lower()
+
+
+def test_verify_email_with_invalid_token_rejected():
+    resp = client.post("/verify-email", json={"token": "not-a-real-token"})
+    assert resp.status_code == 400
+
+
+def test_verify_email_flow_unblocks_login(monkeypatch):
+    sent = {}
+    monkeypatch.setattr(
+        "main._send_verification_email",
+        lambda to_email, token: sent.update(to_email=to_email, token=token),
+    )
+
+    email = _unique_email("verifyflow")
+    resp = client.post(
+        "/signup",
+        json={"email": email, "username": _unique_username("verifyflow"), "password": "TestPass123"},
+    )
+    assert resp.status_code == 200
+    assert sent["to_email"] == email
+
+    db = SessionLocal()
+    try:
+        user = db.query(models.User).filter(models.User.email == email).first()
+        assert user.is_verified is False
+        from main import _hash_token
+        assert user.verification_token_hash == _hash_token(sent["token"])
+    finally:
+        db.close()
+
+    resp = client.post("/verify-email", json={"token": sent["token"]})
+    assert resp.status_code == 200
+
+    resp = client.post("/login", data={"username": email, "password": "TestPass123"})
+    assert resp.status_code == 200
+
+
+def test_verify_email_is_idempotent_for_a_still_valid_token(monkeypatch):
+    """Real-world verification links get hit more than once — corporate
+    mail-security scanners (Safe Links, Proofpoint, etc.) pre-fetch links
+    in emails before the user ever clicks, and this was caught live via
+    React StrictMode double-invoking the frontend's verify effect. The
+    second, legitimate hit must not 400 just because the first one already
+    consumed the token."""
+    sent = {}
+    monkeypatch.setattr(
+        "main._send_verification_email",
+        lambda to_email, token: sent.update(token=token),
+    )
+    email = _unique_email("doubleverify")
+    resp = client.post(
+        "/signup",
+        json={"email": email, "username": _unique_username("doubleverify"), "password": "TestPass123"},
+    )
+    assert resp.status_code == 200
+
+    resp1 = client.post("/verify-email", json={"token": sent["token"]})
+    resp2 = client.post("/verify-email", json={"token": sent["token"]})
+    assert resp1.status_code == 200
+    assert resp2.status_code == 200
+
+
+def test_resend_verification_for_unknown_email_404s():
+    resp = client.post("/resend-verification", json={"email": "no-such-account@example.com"})
+    assert resp.status_code == 404
+
+
+def test_resend_verification_for_already_verified_account_is_a_noop():
+    email, _ = _signup_and_login("resendverified")
+    resp = client.post("/resend-verification", json={"email": email})
+    assert resp.status_code == 200
+    assert "already verified" in resp.json()["detail"].lower()
+
+
+def test_resend_verification_issues_a_new_token():
+    email = _unique_email("resendnew")
+    client.post("/signup", json={"email": email, "username": _unique_username("resendnew"), "password": "TestPass123"})
+    db = SessionLocal()
+    try:
+        user = db.query(models.User).filter(models.User.email == email).first()
+        first_hash = user.verification_token_hash
+    finally:
+        db.close()
+
+    resp = client.post("/resend-verification", json={"email": email})
+    assert resp.status_code == 200
+
+    db = SessionLocal()
+    try:
+        user = db.query(models.User).filter(models.User.email == email).first()
+        assert user.verification_token_hash is not None
+        assert user.verification_token_hash != first_hash
+    finally:
+        db.close()
 
 
 def test_change_password_requires_auth():
@@ -593,8 +740,8 @@ def _fake_upload(**kwargs):
     return SimpleNamespace(**defaults)
 
 
-def _fake_user(email="user@example.com", created_at=datetime(2026, 1, 1)):
-    return SimpleNamespace(email=email, created_at=created_at)
+def _fake_user(email="user@example.com", username="testuser", created_at=datetime(2026, 1, 1)):
+    return SimpleNamespace(email=email, username=username, created_at=created_at)
 
 
 def test_compute_user_stats_totals_and_media_split():

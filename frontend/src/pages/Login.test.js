@@ -1,10 +1,11 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import Login from './Login';
-import { login } from '../api';
+import { login, resendVerification } from '../api';
 
 jest.mock('../api', () => ({
   login: jest.fn(),
+  resendVerification: jest.fn(),
   getErrorMessage: (err, fallback) => err?.response?.data?.detail || fallback,
 }));
 
@@ -18,6 +19,7 @@ function renderLogin(onLogin = jest.fn()) {
 
 beforeEach(() => {
   login.mockReset();
+  resendVerification.mockReset();
 });
 
 test('renders email and password fields with a submit button', () => {
@@ -49,4 +51,32 @@ test('shows the real backend error message on failed login, not a generic one', 
   fireEvent.click(screen.getByRole('button', { name: /log in/i }));
 
   expect(await screen.findByText('Incorrect email or password')).toBeInTheDocument();
+});
+
+test('offers a resend-verification button on a 403 unverified-account error, not on a plain 401', async () => {
+  login.mockRejectedValueOnce({
+    response: { status: 403, data: { detail: 'Please verify your email before logging in. Check your inbox for the verification link.' } },
+  });
+  renderLogin();
+
+  fireEvent.change(screen.getByPlaceholderText('Email'), { target: { value: 'user@example.com' } });
+  fireEvent.change(screen.getByPlaceholderText('Password'), { target: { value: 'secret123' } });
+  fireEvent.click(screen.getByRole('button', { name: /log in/i }));
+
+  expect(await screen.findByRole('button', { name: /resend verification email/i })).toBeInTheDocument();
+});
+
+test('resending the verification email from the login page calls the real API', async () => {
+  login.mockRejectedValueOnce({ response: { status: 403, data: { detail: 'Please verify your email before logging in.' } } });
+  resendVerification.mockResolvedValueOnce({ data: { detail: 'Verification email sent. Check your inbox.' } });
+  renderLogin();
+
+  fireEvent.change(screen.getByPlaceholderText('Email'), { target: { value: 'user@example.com' } });
+  fireEvent.change(screen.getByPlaceholderText('Password'), { target: { value: 'secret123' } });
+  fireEvent.click(screen.getByRole('button', { name: /log in/i }));
+
+  fireEvent.click(await screen.findByRole('button', { name: /resend verification email/i }));
+
+  await waitFor(() => expect(resendVerification).toHaveBeenCalledWith('user@example.com'));
+  expect(await screen.findByText('Verification email sent. Check your inbox.')).toBeInTheDocument();
 });
