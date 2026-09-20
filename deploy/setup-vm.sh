@@ -66,5 +66,16 @@ cat <<'EOF'
    for the deepguard user on this VM. Never paste a real private key into
    chat; add it directly in GitHub's UI.
 
+4. Put nginx in front of it for HTTPS (Vercel serves the frontend over
+   HTTPS, and browsers block a secure page calling a plain-HTTP API):
+     apt-get install -y nginx certbot python3-certbot-nginx
+     cp deploy/nginx-deepguard.conf /etc/nginx/sites-available/deepguard
+     nano /etc/nginx/sites-available/deepguard   # replace YOUR_HOSTNAME
+     ln -s /etc/nginx/sites-available/deepguard /etc/nginx/sites-enabled/
+     nginx -t && systemctl reload nginx
+     certbot --nginx -d YOUR_HOSTNAME   # rewrites the file in place to add HTTPS
+   No domain? A free wildcard-DNS hostname like <this-vm-ip>.sslip.io
+   resolves straight to this server and works fine with certbot.
+
 After that, every push to main touching backend/ deploys itself.
 EOF
