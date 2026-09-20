@@ -70,7 +70,7 @@ if "uploads" in _inspector.get_table_names():
             conn.commit()
     if "confirmed_at" not in existing_cols:
         with engine.connect() as conn:
-            conn.execute(text("ALTER TABLE uploads ADD COLUMN confirmed_at DATETIME"))
+            conn.execute(text("ALTER TABLE uploads ADD COLUMN confirmed_at TIMESTAMP"))
             conn.commit()
     if "provenance" not in existing_cols:
         with engine.connect() as conn:
@@ -119,7 +119,7 @@ if "users" in _inspector.get_table_names():
             conn.commit()
     if "verification_token_expires" not in existing_user_cols:
         with engine.connect() as conn:
-            conn.execute(text("ALTER TABLE users ADD COLUMN verification_token_expires DATETIME"))
+            conn.execute(text("ALTER TABLE users ADD COLUMN verification_token_expires TIMESTAMP"))
             conn.commit()
 
 app = FastAPI()
