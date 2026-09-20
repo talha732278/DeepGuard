@@ -833,8 +833,8 @@ def analyze_ai_generated_video(frames, filename):
         "timeline": timeline,
     }
 
-RESEND_API_KEY = os.getenv("RESEND_API_KEY")
-RESEND_FROM_EMAIL = os.getenv("RESEND_FROM_EMAIL", "onboarding@resend.dev")
+BREVO_API_KEY = os.getenv("BREVO_API_KEY")
+BREVO_FROM_EMAIL = os.getenv("BREVO_FROM_EMAIL")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
 VERIFICATION_TOKEN_TTL_HOURS = 24
 
@@ -842,29 +842,36 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 def _send_verification_email(to_email: str, token: str):
-    """Best-effort send via Resend's REST API (stdlib urllib — no new
-    dependency). A failed/skipped send never breaks signup itself; the
-    user can always request a fresh link via /resend-verification."""
+    """Best-effort send via Brevo's REST API (stdlib urllib — no new
+    dependency). Switched from Resend: Resend's sandbox sender can only
+    deliver to the email on the Resend account itself without a verified
+    *domain* (DNS records), which this project doesn't have. Brevo only
+    requires verifying a single sender *email address* (no domain
+    ownership needed) and can then deliver to any recipient — confirmed
+    against a real signup from a different address after Resend silently
+    failed to deliver to anyone but the account owner. A failed/skipped
+    send never breaks signup itself; the user can always request a fresh
+    link via /resend-verification."""
     verify_url = f"{FRONTEND_URL.rstrip('/')}/verify-email?token={token}"
-    if not RESEND_API_KEY:
+    if not BREVO_API_KEY or not BREVO_FROM_EMAIL:
         # Mirrors the JWT_SECRET_KEY dev-mode warning in auth.py: no real
         # email infra configured locally, so the link is just logged
         # instead of silently vanishing.
-        print(f"DEV MODE: RESEND_API_KEY not set — verification link for {to_email}: {verify_url}")
+        print(f"DEV MODE: BREVO_API_KEY/BREVO_FROM_EMAIL not set — verification link for {to_email}: {verify_url}")
         return
     body = json.dumps({
-        "from": RESEND_FROM_EMAIL,
-        "to": [to_email],
+        "sender": {"email": BREVO_FROM_EMAIL, "name": "DeepGuard"},
+        "to": [{"email": to_email}],
         "subject": "Verify your DeepGuard account",
-        "html": (
+        "htmlContent": (
             f"<p>Welcome to DeepGuard. Click the link below to verify your email address:</p>"
             f"<p><a href=\"{verify_url}\">{verify_url}</a></p>"
             f"<p>This link expires in {VERIFICATION_TOKEN_TTL_HOURS} hours.</p>"
         ),
     }).encode()
     req = urllib_request.Request(
-        "https://api.resend.com/emails", data=body, method="POST",
-        headers={"Authorization": f"Bearer {RESEND_API_KEY}", "Content-Type": "application/json"},
+        "https://api.brevo.com/v3/smtp/email", data=body, method="POST",
+        headers={"api-key": BREVO_API_KEY, "Content-Type": "application/json"},
     )
     try:
         with urllib_request.urlopen(req, timeout=10) as resp:

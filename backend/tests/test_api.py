@@ -186,7 +186,7 @@ def _unique_username(tag):
 
 
 def _mark_verified(email):
-    """Real email delivery isn't available in tests (no RESEND_API_KEY),
+    """Real email delivery isn't available in tests (no BREVO_API_KEY),
     so integration tests that need a logged-in user verify the account
     directly in the DB, same pattern as _force_review_status — the
     verification-link mechanics themselves are covered separately by the
