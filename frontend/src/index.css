@@ -706,6 +706,13 @@ a { color: inherit; }
   max-width: 460px;
 }
 
+.compression-note {
+  margin-top: 10px;
+  color: var(--amber);
+  font: 500 12px/1.5 var(--sans);
+  max-width: 460px;
+}
+
 .review-status-plain {
   color: var(--ink-dim);
   font: 500 11.5px/1 var(--sans);

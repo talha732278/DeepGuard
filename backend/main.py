@@ -325,6 +325,99 @@ def assess_video_quality(frames, require_face=False):
             return "no face visible — this check needs a face to analyze"
     return None
 
+# Standard IJG luminance quantization table at quality=50 (from libjpeg's
+# jcparam.c) — used only as a reference point to back out an approximate
+# encoder "quality" from whatever quant table a JPEG actually used. Same
+# sum-based scale-factor inversion ImageMagick's `identify -format "%Q"`
+# uses; necessarily approximate (encoders round/clamp table entries), but
+# accurate enough to flag "this went through a heavy recompression pass."
+_STD_LUMINANCE_QT_50 = [
+    16, 11, 10, 16, 24, 40, 51, 61,
+    12, 12, 14, 19, 26, 58, 60, 55,
+    14, 13, 16, 24, 40, 57, 69, 56,
+    14, 17, 22, 29, 51, 87, 80, 62,
+    18, 22, 37, 56, 68, 109, 103, 77,
+    24, 35, 55, 64, 81, 104, 113, 92,
+    49, 64, 78, 87, 103, 121, 120, 101,
+    72, 92, 95, 98, 112, 100, 103, 99,
+]
+_STD_LUMINANCE_QT_50_SUM = sum(_STD_LUMINANCE_QT_50)
+
+# Measured via evaluate_compression_robustness.py against a stratified
+# subsample of the real held-out val splits (see MODEL_CARD.md for the full
+# sweep) — and the result was more reassuring than assumed going in: accuracy
+# and ROC-AUC stay flat all the way down to JPEG quality 30 for every
+# production model. A real, measured drop only shows up at quality 10 (most
+# pronounced on the deepfake/face-swap model: 90.33% -> 83.78% accuracy,
+# ROC-AUC 0.972 -> 0.960). The threshold sits just above that breakpoint,
+# not at a guessed "WhatsApp-grade" midpoint.
+COMPRESSION_QUALITY_THRESHOLD = 20
+
+# No per-frame quantization data is available for video without parsing the
+# codec bitstream directly, so this works at the container level instead:
+# bits-per-pixel-per-frame (file size vs. resolution x frame count x fps) is
+# a standard rule-of-thumb in video encoding — roughly 0.1-0.2 is considered
+# "visually lossless" H.264, below ~0.04 is squarely social-media-grade
+# compression. This threshold is a documented heuristic, not measured the
+# same way COMPRESSION_QUALITY_THRESHOLD was: evaluate_compression_robustness.py
+# proxies video-frame compression via per-frame JPEG re-encoding (the video
+# models classify per-frame features), which doesn't map to a bitrate figure.
+VIDEO_COMPRESSION_BPP_THRESHOLD = 0.04
+
+def estimate_jpeg_quality(pil_image):
+    """Approximate the JPEG encoder quality (1-100) that produced this
+    image. Only meaningful for images that actually went through JPEG
+    encoding — returns None for PNG/WEBP (lossless, no quant table) or if
+    PIL didn't expose one (must be read before any .convert(), which drops
+    the JPEG-specific attribute)."""
+    qt = getattr(pil_image, "quantization", None)
+    if not qt or 0 not in qt:
+        return None
+    table_sum = sum(qt[0])
+    if table_sum <= 0:
+        return None
+    scale_factor = table_sum / _STD_LUMINANCE_QT_50_SUM * 100
+    quality = 5000 / scale_factor if scale_factor >= 100 else (200 - scale_factor) / 2
+    return max(1, min(100, round(quality)))
+
+def assess_image_compression(pil_image):
+    """Informational only — unlike assess_image_quality, never changes the
+    verdict. Flags heavily-recompressed uploads (WhatsApp, Instagram,
+    screenshots of screenshots, ...) so a user knows *why* a result might be
+    less reliable, backed by a measured accuracy drop at this quality level
+    rather than a guess."""
+    quality = estimate_jpeg_quality(pil_image)
+    if quality is None:
+        return None
+    return {
+        "estimated_jpeg_quality": quality,
+        "heavily_compressed": quality < COMPRESSION_QUALITY_THRESHOLD,
+    }
+
+def assess_video_compression(path, video_metadata):
+    """Same idea as assess_image_compression, for video — see
+    VIDEO_COMPRESSION_BPP_THRESHOLD for why this is a heuristic rather than
+    a measured threshold."""
+    if not video_metadata or "resolution" not in video_metadata or "fps" not in video_metadata:
+        return None
+    try:
+        width, height = (int(x) for x in video_metadata["resolution"].split("x"))
+    except ValueError:
+        return None
+    fps = video_metadata["fps"]
+    cap = cv2.VideoCapture(path)
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    cap.release()
+    if width <= 0 or height <= 0 or total_frames <= 0 or fps <= 0:
+        return None
+    duration_seconds = total_frames / fps
+    bitrate_bps = os.path.getsize(path) * 8 / duration_seconds
+    bits_per_pixel = bitrate_bps / (width * height * fps)
+    return {
+        "bits_per_pixel": round(bits_per_pixel, 4),
+        "heavily_compressed": bits_per_pixel < VIDEO_COMPRESSION_BPP_THRESHOLD,
+    }
+
 def compute_review_status(verdict):
     """UNCERTAIN verdicts wait for the uploader to say which it actually is,
     instead of being shown as a final answer — the model doesn't get the
@@ -980,7 +1073,9 @@ def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(g
     try:
         pil_image = Image.open(file_path)
         pil_image.verify()
-        pil_image = Image.open(file_path).convert("RGB")  # reopen: verify() consumes the file object
+        pil_image = Image.open(file_path)  # reopen: verify() consumes the file object
+        compression_info = assess_image_compression(pil_image)  # before .convert() drops the JPEG quant table
+        pil_image = pil_image.convert("RGB")
     except (UnidentifiedImageError, OSError):
         os.remove(file_path)
         raise HTTPException(
@@ -1006,6 +1101,7 @@ def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(g
         "model_version": IMAGE_MODEL_VERSION,
         "duration_seconds": round(time.monotonic() - started_at, 2),
         "file_size_bytes": os.path.getsize(file_path),
+        "compression": compression_info,
     }
 
     record = models.Upload(user_id=current_user.id, file_path=file_path, media_type="image",
@@ -1071,6 +1167,7 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
         "duration_seconds": round(time.monotonic() - started_at, 2),
         "file_size_bytes": os.path.getsize(file_path),
         "face_count": results.get("face_count"),  # only set for the deepfake/face-swap check
+        "compression": assess_video_compression(file_path, video_metadata),
     }
 
     record = models.Upload(

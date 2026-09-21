@@ -152,6 +152,55 @@ diversity (Celeb-DF++ for face-swap, GenVidBench/AVGen-Bench for
 AI-generated video) — deferred to a more capable machine than this one;
 DF26 itself cannot be used for that, by license.
 
+## Compression-robustness evaluation (2026-09-22)
+
+Real-world uploads are rarely pristine — WhatsApp, Instagram, and repeated
+re-sharing all re-compress images and video before a user ever uploads them,
+which can destroy the high-frequency detail these models rely on.
+`evaluate_compression_robustness.py` measures this directly: each production
+model was re-evaluated on a fixed, stratified 300-per-class subsample of its
+real held-out val split (the same one `evaluate_models.py` uses), re-encoded
+as JPEG at decreasing quality levels before inference. The same subsample is
+reused across every quality level so the trend reflects compression, not a
+different set of images. Subsampled rather than the full val set purely to
+keep this CPU-only sweep's runtime bounded — 300/class is still an
+adequately-sized measurement, not a full production eval. Video frames are
+re-compressed as JPEG per-frame (not the whole container at a target
+bitrate): the video models classify per-frame features, so this is a
+faithful proxy for "this frame went through a lossy recompression pass"
+without an ffmpeg dependency.
+
+| JPEG quality | Image model<br>(acc / ROC-AUC) | Deepfake/face-swap model<br>(acc / ROC-AUC) | AI-generated-video model<br>(acc / ROC-AUC) |
+|---|---|---|---|
+| Uncompressed | 91.67% / 0.9730 | 90.33% / 0.9724 | 96.75% / 0.9972 |
+| 90 | 91.83% / 0.9737 | 90.00% / 0.9722 | 96.75% / 0.9972 |
+| 70 | 91.50% / 0.9730 | 90.00% / 0.9721 | 97.25% / 0.9973 |
+| 50 | 92.17% / 0.9755 | 89.89% / 0.9716 | 96.75% / 0.9971 |
+| 30 | 92.17% / 0.9746 | 89.33% / 0.9717 | 97.25% / 0.9969 |
+| 10 | 90.33% / 0.9711 | **83.78% / 0.9599** | 96.00% / 0.9975 |
+
+**More reassuring than assumed going in: all three models hold essentially
+flat accuracy and ROC-AUC all the way down to JPEG quality 30** — the
+differences at 90/70/50/30 are within the noise expected at this sample
+size, not a real trend. A genuine, measured degradation only appears at
+quality 10, and only clearly on the deepfake/face-swap model (accuracy
+90.33% -> 83.78%, ROC-AUC 0.972 -> 0.960); the image and AI-generated-video
+models still show no clear drop even there. This means these models are
+more resilient to ordinary social-media-grade recompression than the
+project assumed when this eval was proposed — the badge shown to users
+(`backend/main.py`'s `COMPRESSION_QUALITY_THRESHOLD = 20`, `assess_image_
+compression`/`assess_video_compression`) is calibrated to this measured
+breakpoint, not a guessed "WhatsApp-grade" quality level, and only fires in
+the range this eval actually found to matter.
+
+The video-upload badge itself can't reuse this exact quality-estimation
+method: it works on the compressed container (bitrate vs. resolution/fps —
+"bits per pixel", `VIDEO_COMPRESSION_BPP_THRESHOLD` in `backend/main.py`),
+since no per-frame JPEG quantization data is recoverable from a decoded
+video frame without parsing the codec bitstream directly. That threshold is
+a standard video-encoding heuristic, not measured the same way the number
+above was — flagged as such in the code comment.
+
 ## Confidence-aware verdicts (2026-09-15, replaced 2026-09-17)
 
 All three production endpoints (`predict_image`, `analyze_deepfake`,

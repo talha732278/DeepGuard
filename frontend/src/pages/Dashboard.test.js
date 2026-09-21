@@ -161,6 +161,70 @@ test('a successful scan renders real analysis metadata (model version, duration,
   expect(screen.queryByText('Faces Detected')).not.toBeInTheDocument();
 });
 
+test('a heavily compressed upload shows the compression warning badge and its estimated quality', async () => {
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 3,
+      media_type: 'image',
+      detection_type: 'ai_generated',
+      verdict: 'FAKE',
+      confidence: 97.5,
+      class_scores: { fake: 97.5, real: 2.5 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+      analysis_meta: {
+        model_version: '2026-09-15',
+        duration_seconds: 1.234,
+        file_size_bytes: 2500,
+        face_count: null,
+        compression: { estimated_jpeg_quality: 22, heavily_compressed: true },
+      },
+    },
+  });
+
+  renderDashboard();
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('Estimated JPEG Quality');
+  expect(document.querySelector('.compression-note')).toHaveTextContent(/heavily compressed/);
+  expect(screen.getByText('22% (heavily compressed)')).toBeInTheDocument();
+});
+
+test('a lightly compressed upload does not show the compression warning badge', async () => {
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 4,
+      media_type: 'image',
+      detection_type: 'ai_generated',
+      verdict: 'REAL',
+      confidence: 88.0,
+      class_scores: { fake: 12.0, real: 88.0 },
+      heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+      analysis_meta: {
+        model_version: '2026-09-15',
+        duration_seconds: 1.0,
+        file_size_bytes: 5000,
+        face_count: null,
+        compression: { estimated_jpeg_quality: 92, heavily_compressed: false },
+      },
+    },
+  });
+
+  renderDashboard();
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('Estimated JPEG Quality');
+  expect(screen.getByText('92%')).toBeInTheDocument();
+  expect(screen.queryByText(/heavily compressed/)).not.toBeInTheDocument();
+});
+
 test('clicking Download Report fetches the PDF and triggers a real download for that upload', async () => {
   analyzeImage.mockResolvedValueOnce({
     data: {

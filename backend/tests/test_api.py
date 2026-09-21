@@ -5,6 +5,7 @@ GRU inference end-to-end, not a stub. They use an isolated test database and
 upload directory (see conftest.py), so they never touch real user data.
 """
 import hashlib
+import io
 import os
 import shutil
 import subprocess
@@ -21,7 +22,7 @@ from main import (
     app, assess_image_quality, assess_video_quality, compute_review_status, verdict_options_for,
     extract_video_metadata, extract_video_creation_metadata, extract_c2pa_provenance,
     extract_frames_from_video, face_detector, _has_face, _face_count, compute_user_stats,
-    _model_version,
+    _model_version, estimate_jpeg_quality, assess_image_compression, assess_video_compression,
 )
 from report import _timeline_label, _format_timestamp, _build_timeline_segments, _format_timeline_summary
 
@@ -464,6 +465,8 @@ def test_analyze_image_real_model_inference():
     assert meta["model_version"] is not None  # derived from the real checkpoint's mtime
     assert meta["duration_seconds"] > 0
     assert meta["file_size_bytes"] == os.path.getsize(SAMPLE_IMAGE)
+    assert meta["compression"]["estimated_jpeg_quality"] is not None  # SAMPLE_IMAGE is a real JPEG
+    assert isinstance(meta["compression"]["heavily_compressed"], bool)
 
 
 @pytest.mark.skipif(not os.path.exists(IMAGE_CHECKPOINT), reason="image checkpoint not present on this machine")
@@ -586,6 +589,9 @@ def test_analyze_video_deepfake_real_model_inference():
     # actual count YuNet found in the heatmap frame)
     if face_detector is not None:
         assert meta["face_count"] >= 1
+    assert meta["compression"] is not None
+    assert meta["compression"]["bits_per_pixel"] > 0
+    assert isinstance(meta["compression"]["heavily_compressed"], bool)
 
 
 @pytest.mark.skipif(not os.path.exists(REAL_VIDEO), reason="sample video not present on this machine")
@@ -903,6 +909,64 @@ def test_assess_image_quality_flags_blurry_image():
 @pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
 def test_assess_image_quality_passes_a_real_sharp_image():
     assert assess_image_quality(Image.open(SAMPLE_IMAGE)) is None
+
+
+# ---------- compression badge (informational only, never changes a verdict) ----------
+
+def _jpeg_at_quality(quality):
+    """A real JPEG-encoded PIL image at a controlled encoder quality —
+    opened fresh from bytes (not .convert()'d) so it still carries the
+    quantization table estimate_jpeg_quality reads."""
+    import numpy as np
+    rng = np.random.default_rng(1)
+    noise = Image.fromarray(rng.integers(0, 256, (300, 300, 3), dtype="uint8"), "RGB")
+    buf = io.BytesIO()
+    noise.save(buf, format="JPEG", quality=quality)
+    buf.seek(0)
+    return Image.open(buf)
+
+
+def test_estimate_jpeg_quality_returns_none_for_lossless_formats():
+    png = Image.new("RGB", (300, 300), color=(120, 80, 40))
+    assert estimate_jpeg_quality(png) is None
+    assert assess_image_compression(png) is None
+
+
+def test_estimate_jpeg_quality_is_high_for_a_barely_compressed_jpeg():
+    quality = estimate_jpeg_quality(_jpeg_at_quality(95))
+    assert quality is not None and quality >= 80
+
+
+def test_estimate_jpeg_quality_is_low_for_a_heavily_compressed_jpeg():
+    quality = estimate_jpeg_quality(_jpeg_at_quality(10))
+    assert quality is not None and quality <= 30
+
+
+def test_assess_image_compression_flags_heavy_compression():
+    result = assess_image_compression(_jpeg_at_quality(10))
+    assert result["heavily_compressed"] is True
+
+
+def test_assess_image_compression_does_not_flag_light_compression():
+    result = assess_image_compression(_jpeg_at_quality(95))
+    assert result["heavily_compressed"] is False
+
+
+def test_assess_video_compression_returns_none_without_metadata():
+    assert assess_video_compression("/nonexistent.mp4", None) is None
+
+
+def test_assess_video_compression_returns_none_with_unreadable_video():
+    assert assess_video_compression("/nonexistent.mp4", {"resolution": "1920x1080", "fps": 30}) is None
+
+
+@pytest.mark.skipif(not os.path.exists(DEEPFAKE_VIDEO), reason="sample video not present on this machine")
+def test_assess_video_compression_returns_real_bits_per_pixel():
+    metadata = extract_video_metadata(DEEPFAKE_VIDEO)
+    result = assess_video_compression(DEEPFAKE_VIDEO, metadata)
+    assert result is not None
+    assert result["bits_per_pixel"] > 0
+    assert isinstance(result["heavily_compressed"], bool)
 
 
 def test_assess_video_quality_passes_when_frames_are_fine():

@@ -586,6 +586,13 @@ function Dashboard({ onLogout }) {
                       The model originally flagged this UNCERTAIN — you confirmed it as {result.verdict}.
                     </div>
                   )}
+                  {result.analysis_meta?.compression?.heavily_compressed && (
+                    <div className="compression-note">
+                      <AlertTriangle size={12} style={{ verticalAlign: -2, marginRight: 6 }} />
+                      This file appears heavily compressed (common after WhatsApp, Instagram, or repeated
+                      re-sharing) — detection accuracy may be reduced.
+                    </div>
+                  )}
                   <button
                     type="button"
                     className="download-report-btn"
@@ -757,6 +764,24 @@ function Dashboard({ onLogout }) {
                             <li>
                               <span className="metadata-key">Faces Detected</span>
                               <span className="metadata-value">{result.analysis_meta.face_count}</span>
+                            </li>
+                          )}
+                          {result.analysis_meta.compression?.estimated_jpeg_quality != null && (
+                            <li>
+                              <span className="metadata-key">Estimated JPEG Quality</span>
+                              <span className="metadata-value">
+                                {result.analysis_meta.compression.estimated_jpeg_quality}%
+                                {result.analysis_meta.compression.heavily_compressed ? ' (heavily compressed)' : ''}
+                              </span>
+                            </li>
+                          )}
+                          {result.analysis_meta.compression?.bits_per_pixel != null && (
+                            <li>
+                              <span className="metadata-key">Video Compression</span>
+                              <span className="metadata-value">
+                                {result.analysis_meta.compression.bits_per_pixel} bits/pixel
+                                {result.analysis_meta.compression.heavily_compressed ? ' (heavily compressed)' : ''}
+                              </span>
                             </li>
                           )}
                           {result.analysis_meta.report_download_count > 0 && (

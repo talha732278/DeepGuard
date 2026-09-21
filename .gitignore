@@ -40,6 +40,7 @@ eval_results.json
 df26_eval_results.json
 df26_eval_progress.jsonl
 df26_eval.log
+compression_eval_results.json
 train_image_model_30k.log
 
 # Python
