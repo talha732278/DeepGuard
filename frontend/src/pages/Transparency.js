@@ -48,6 +48,10 @@ function GeneratorTable({ title, model }) {
 function Transparency() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  // Reached from both the public Landing nav and the authenticated
+  // dashboard's sidebar — "back" should return to whichever one the user
+  // actually came from, not always the public home page.
+  const isLoggedIn = !!localStorage.getItem('token');
 
   useEffect(() => {
     getModelTransparency()
@@ -58,8 +62,8 @@ function Transparency() {
   return (
     <div className="transparency-page">
       <div className="wrap transparency-inner">
-        <Link to="/" className="transparency-back">
-          <ArrowLeft size={15} /> Back home
+        <Link to={isLoggedIn ? '/dashboard' : '/'} className="transparency-back">
+          <ArrowLeft size={15} /> {isLoggedIn ? 'Back to Dashboard' : 'Back home'}
         </Link>
 
         <motion.div

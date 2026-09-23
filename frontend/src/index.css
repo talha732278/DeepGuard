@@ -570,6 +570,195 @@ a { color: inherit; }
   .user-menu-trigger-name { display: none; }
 }
 
+/* --- Activity calendar modal (src/components/ActivityCalendar.js) --- */
+.activity-calendar-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 60;
+}
+
+.activity-calendar-modal {
+  background: var(--panel);
+  border: 1.5px solid var(--line-bright);
+  border-radius: var(--radius-lg);
+  width: 100%;
+  max-width: 640px;
+  max-height: 90vh;
+  overflow-y: auto;
+  box-shadow: 8px 8px 0 var(--line);
+}
+
+.activity-calendar-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 20px 24px;
+  border-bottom: 1.5px solid var(--line);
+}
+
+.activity-calendar-topbar h3 { font-size: 1.15rem; color: var(--ink); }
+
+.activity-calendar-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1.5px solid var(--line-bright);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-dim);
+  cursor: pointer;
+}
+
+.activity-calendar-close:hover { border-color: var(--pink); color: var(--pink); }
+
+.activity-calendar-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  padding: 20px 24px 24px;
+}
+
+.activity-calendar-grid-wrap { flex: 1; min-width: 260px; }
+
+.activity-calendar-nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+  font: 700 13.5px/1 var(--sans);
+  color: var(--ink);
+}
+
+.activity-calendar-nav button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1.5px solid var(--line-bright);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-dim);
+  cursor: pointer;
+}
+
+.activity-calendar-nav button:hover { border-color: var(--pink); color: var(--pink); }
+
+.activity-calendar-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  font: 700 10.5px/1 var(--sans);
+  text-transform: uppercase;
+  color: var(--ink-dim);
+  margin-bottom: 6px;
+  text-align: center;
+}
+
+.activity-calendar-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+
+.activity-calendar-day {
+  position: relative;
+  aspect-ratio: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-dim);
+  font: 600 12.5px/1 var(--sans);
+  cursor: pointer;
+}
+
+.activity-calendar-day.empty { cursor: default; }
+
+.activity-calendar-day:not(.empty):hover {
+  border-color: var(--line-bright);
+  color: var(--ink);
+}
+
+.activity-calendar-day.has-activity {
+  color: var(--ink);
+  background: var(--panel2);
+}
+
+.activity-calendar-day.today { border-color: var(--pink); }
+
+.activity-calendar-day.selected {
+  background: var(--pink);
+  border-color: var(--pink);
+  color: var(--pink-ink);
+}
+
+.activity-calendar-day-count {
+  font-size: 9px;
+  font-weight: 800;
+  margin-top: 1px;
+}
+
+.activity-calendar-daylist {
+  flex: 1;
+  min-width: 220px;
+  border-left: 1.5px solid var(--line);
+  padding-left: 20px;
+}
+
+.activity-calendar-daylist-header {
+  font: 700 13px/1.4 var(--sans);
+  color: var(--ink);
+  margin-bottom: 12px;
+}
+
+.activity-calendar-empty { padding: 0; }
+
+.activity-calendar-items {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.activity-calendar-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.activity-calendar-item-time {
+  font: 700 11px/1 var(--mono);
+  color: var(--ink-dim);
+  min-width: 62px;
+}
+
+.activity-calendar-item-label {
+  font: 600 12.5px/1.4 var(--sans);
+  color: var(--ink);
+  flex: 1;
+}
+
+@media (max-width: 560px) {
+  .activity-calendar-daylist {
+    border-left: none;
+    border-top: 1.5px solid var(--line);
+    padding-left: 0;
+    padding-top: 16px;
+  }
+}
+
 /* --- Profile / stats card --- */
 .profile-overview-meta { margin-bottom: 22px; }
 
@@ -662,9 +851,11 @@ a { color: inherit; }
   gap: 16px;
   padding-top: 18px;
   border-top: 1.5px solid var(--line);
-  font: 500 12.5px/1.6 var(--sans);
-  color: var(--ink-dim);
+  font: 600 12.5px/1.6 var(--sans);
+  color: var(--ink);
 }
+
+.profile-trust-row svg { color: var(--green); flex: none; }
 
 .profile-duplicate-note {
   margin-top: 14px;
@@ -678,6 +869,35 @@ a { color: inherit; }
   border-top: 1.5px solid var(--line);
 }
 
+.profile-activity-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.activity-calendar-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1.5px solid var(--line-bright);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-dim);
+  font: 600 11.5px/1 var(--sans);
+  cursor: pointer;
+  transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.activity-calendar-trigger:hover {
+  transform: translate(-1px, -1px);
+  border-color: var(--pink);
+  color: var(--pink);
+  box-shadow: 2px 2px 0 var(--line-bright);
+}
+
 .profile-activity-bars {
   display: flex;
   align-items: flex-end;
@@ -687,6 +907,7 @@ a { color: inherit; }
 }
 
 .profile-activity-bar {
+  position: relative;
   flex: 1;
   min-width: 6px;
   background: var(--pink);
@@ -696,6 +917,39 @@ a { color: inherit; }
 }
 
 .profile-activity-bar:hover { opacity: 1; }
+
+/* Always a dark bubble with light text, regardless of theme — reuses the
+   --invert-* fixed tokens with roles swapped from their button-hover use
+   (there: light bg/dark text; here: dark bg/light text), since both
+   values are theme-invariant either way. */
+.profile-activity-bar[data-tooltip]:hover::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--invert-ink);
+  color: var(--invert-bg);
+  font: 600 11px/1.4 var(--sans);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 20;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+}
+
+.profile-activity-bar[data-tooltip]:hover::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top-color: var(--invert-ink);
+  pointer-events: none;
+  z-index: 20;
+}
 
 .card {
   background: var(--panel);
@@ -1268,9 +1522,9 @@ tr:hover td { background: var(--panel2); }
   border: 1.5px solid currentColor;
 }
 
-.badge.real { color: var(--green); }
-.badge.fake, .badge.deepfake, .badge.faceswap { color: var(--red); }
-.badge.ai-generated { color: var(--amber); }
+.badge.real { color: var(--green); background: rgba(61,220,132,0.14); }
+.badge.fake, .badge.deepfake, .badge.faceswap { color: var(--red); background: rgba(255,92,108,0.12); }
+.badge.ai-generated { color: var(--amber); background: rgba(255,200,87,0.16); }
 .badge.uncertain { color: var(--ink-dim); border-style: dashed; }
 .badge.confirmed { color: var(--ink); border-style: solid; }
 

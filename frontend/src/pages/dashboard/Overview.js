@@ -1,10 +1,13 @@
+import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { ShieldCheck } from 'lucide-react';
+import { ShieldCheck, CalendarDays } from 'lucide-react';
 import { useDashboard } from '../../context/DashboardContext';
 import { badgeClass } from '../../utils/dashboardHelpers';
+import ActivityCalendar from '../../components/ActivityCalendar';
 
 function Overview() {
   const { stats, statsError } = useDashboard();
+  const [calendarOpen, setCalendarOpen] = useState(false);
 
   if (!stats) {
     return (
@@ -112,15 +115,28 @@ function Overview() {
 
       {stats.scans_over_time.length > 1 && (
         <div className="profile-activity">
-          <div className="profile-breakdown-label">Recent activity</div>
+          <div className="profile-activity-header">
+            <div className="profile-breakdown-label">Recent activity (last 14 days)</div>
+            <button
+              type="button"
+              className="activity-calendar-trigger"
+              onClick={() => setCalendarOpen(true)}
+            >
+              <CalendarDays size={14} />
+              Calendar view
+            </button>
+          </div>
           <div className="profile-activity-bars">
             {stats.scans_over_time.slice(-14).map((d) => {
               const max = Math.max(...stats.scans_over_time.map((x) => x.count));
+              const label = new Date(`${d.date}T00:00:00`).toLocaleDateString(undefined, {
+                weekday: 'short', month: 'short', day: 'numeric',
+              });
               return (
                 <div
                   key={d.date}
                   className="profile-activity-bar"
-                  title={`${d.date}: ${d.count} scan${d.count > 1 ? 's' : ''}`}
+                  data-tooltip={`${label} — ${d.count} scan${d.count !== 1 ? 's' : ''}`}
                   style={{ height: `${Math.max(10, (d.count / max) * 100)}%` }}
                 />
               );
@@ -128,6 +144,8 @@ function Overview() {
           </div>
         </div>
       )}
+
+      {calendarOpen && <ActivityCalendar onClose={() => setCalendarOpen(false)} />}
     </motion.div>
   );
 }

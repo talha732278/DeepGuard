@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, fireEvent } from '@testing-library/react';
 import Overview from './Overview';
 import { getMyUploads, getMyStats } from '../../api';
 import { renderWithProviders, emptyStats } from '../../test-utils/renderWithProviders';
@@ -66,6 +66,25 @@ test('shows real totals, verdict breakdown, and trust signals from the API', asy
   expect(screen.getByText('FACESWAP 1')).toBeInTheDocument();
   expect(screen.getByText('2 with EXIF metadata')).toBeInTheDocument();
   expect(screen.getByText("You've uploaded 1 file more than once.")).toBeInTheDocument();
+});
+
+test('shows the activity bar chart with real per-day counts, and the Calendar view button opens the calendar', async () => {
+  getMyStats.mockResolvedValue({
+    data: {
+      ...emptyStats,
+      scans_over_time: [
+        { date: '2026-09-10', count: 2 },
+        { date: '2026-09-11', count: 5 },
+      ],
+    },
+  });
+
+  renderWithProviders(<Overview />);
+  expect(await screen.findByText('Recent activity (last 14 days)')).toBeInTheDocument();
+  expect(document.querySelectorAll('.profile-activity-bar')).toHaveLength(2);
+
+  fireEvent.click(screen.getByRole('button', { name: /calendar view/i }));
+  expect(await screen.findByText('Activity Calendar')).toBeInTheDocument();
 });
 
 test('omits the breakdown/duplicate sections for a brand-new user with no scans', async () => {
