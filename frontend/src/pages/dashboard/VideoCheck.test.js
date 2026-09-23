@@ -1,0 +1,152 @@
+import { screen, fireEvent, waitFor } from '@testing-library/react';
+import VideoCheck from './VideoCheck';
+import { analyzeVideo, getMyUploads, getMyStats } from '../../api';
+import { renderWithProviders, emptyStats, makeFile } from '../../test-utils/renderWithProviders';
+
+jest.mock('../../api', () => ({
+  analyzeImage: jest.fn(),
+  analyzeVideo: jest.fn(),
+  getMyUploads: jest.fn(),
+  getMyStats: jest.fn(),
+  downloadReport: jest.fn(),
+  confirmVerdict: jest.fn(),
+  changePassword: jest.fn(),
+  getErrorMessage: (err, fallback) => err?.response?.data?.detail || fallback,
+}));
+
+beforeEach(() => {
+  analyzeVideo.mockReset();
+  getMyUploads.mockReset();
+  getMyStats.mockReset();
+  getMyUploads.mockResolvedValue({ data: [] });
+  getMyStats.mockResolvedValue({ data: emptyStats });
+});
+
+function renderVideoCheck() {
+  return renderWithProviders(<VideoCheck />);
+}
+
+test('defaults to Deepfake / Face-Swap and lets the user switch to AI-Generated Video', async () => {
+  renderVideoCheck();
+  await waitFor(() => expect(getMyUploads).toHaveBeenCalled());
+  expect(screen.getByText('Deepfake / Face-Swap')).toBeInTheDocument();
+  expect(screen.getByText('AI-Generated Video')).toBeInTheDocument();
+});
+
+test('uploading a mismatched file type shows a validation error and blocks analysis', async () => {
+  renderVideoCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+
+  expect(await screen.findByText(/doesn't look like a video/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /analyze/i })).toBeDisabled();
+  expect(analyzeVideo).not.toHaveBeenCalled();
+});
+
+test('video analysis sends the selected detection_type to the real API', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 2, media_type: 'video', detection_type: 'ai_generated', verdict: 'AI-GENERATED', confidence: 88.1,
+      class_scores: { ai_generated: 88.1, real: 11.9 }, heatmap_path: 'uploads/heatmap_test.jpg', explanation: 'Test explanation.',
+    },
+  });
+
+  renderVideoCheck();
+  fireEvent.click(screen.getByText('AI-Generated Video'));
+
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await waitFor(() => expect(analyzeVideo).toHaveBeenCalledWith(expect.any(File), 'ai_generated'));
+  expect(await screen.findByText('AI-GENERATED', { selector: '.verdict-badge' })).toBeInTheDocument();
+});
+
+test('a video scan with a frame timeline renders one segment per sampled frame, merged into labeled ranges', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 5, media_type: 'video', detection_type: 'deepfake', verdict: 'DEEPFAKE', confidence: 91.2,
+      class_scores: { deepfake: 91.2, faceswap: 5.0, real: 3.8 }, heatmap_path: 'uploads/heatmap_test.jpg', explanation: 'Test explanation.',
+      timeline: [
+        { time: 0.0, fake_pct: 5.0 }, { time: 1.0, fake_pct: 10.0 }, { time: 2.0, fake_pct: 15.0 },
+        { time: 3.0, fake_pct: 70.0 }, { time: 4.0, fake_pct: 80.0 },
+      ],
+    },
+  });
+
+  renderVideoCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('DEEPFAKE', { selector: '.verdict-badge' });
+  expect(document.querySelectorAll('.timeline-seg')).toHaveLength(5);
+  const summary = document.querySelector('.timeline-summary').textContent;
+  expect(summary).toContain('00:00–00:02 likely real');
+  expect(summary).toContain('00:03–00:04 likely AI');
+  expect(document.querySelectorAll('.timeline-summary-seg')).toHaveLength(2);
+});
+
+test('clicking a frame in the timeline swaps the heatmap to that frame, and a reset link brings back the default', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 4, media_type: 'video', detection_type: 'deepfake', verdict: 'DEEPFAKE', confidence: 91.2,
+      class_scores: { deepfake: 91.2, faceswap: 5.0, real: 3.8 }, heatmap_path: 'uploads/heatmap_test_frame1.jpg', explanation: 'Test explanation.',
+      timeline: [
+        { time: 0.0, fake_pct: 12.0, heatmap_path: 'uploads/heatmap_test_frame0.jpg' },
+        { time: 1.5, fake_pct: 88.0, heatmap_path: 'uploads/heatmap_test_frame1.jpg' },
+      ],
+    },
+  });
+
+  renderVideoCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+  await screen.findByText('DEEPFAKE', { selector: '.verdict-badge' });
+
+  const segments = document.querySelectorAll('.timeline-seg');
+  fireEvent.click(segments[0]);
+  expect(document.querySelector('.heatmap-frame img').src).toContain('heatmap_test_frame0.jpg');
+
+  fireEvent.click(screen.getByText(/back to most suspicious frame/));
+  expect(document.querySelector('.heatmap-frame img').src).toContain('heatmap_test_frame1.jpg');
+});
+
+test('a video scan renders real codec/FPS/resolution and creation-date technical metadata', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 14, media_type: 'video', detection_type: 'deepfake', verdict: 'FACESWAP', confidence: 77.1,
+      class_scores: { faceswap: 77.1, real: 21.2, deepfake: 1.7 }, heatmap_path: 'uploads/heatmap_test.jpg', explanation: 'Test explanation.',
+      file_metadata: { codec: 'avc1', fps: 25.0, resolution: '1280x720', creation_date: '2023-05-14 10:22:31' },
+    },
+  });
+
+  renderVideoCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('FACESWAP', { selector: '.verdict-badge' });
+  expect(screen.getByText('avc1')).toBeInTheDocument();
+  expect(screen.getByText('1280x720')).toBeInTheDocument();
+  expect(screen.getByText('2023-05-14 10:22:31')).toBeInTheDocument();
+});
+
+test('a video scan with no readable technical metadata shows the honest video-specific message', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 15, media_type: 'video', detection_type: 'deepfake', verdict: 'REAL', confidence: 90.0,
+      class_scores: { faceswap: 2.0, real: 90.0, deepfake: 8.0 }, heatmap_path: 'uploads/heatmap_test.jpg', explanation: 'Test explanation.',
+      file_metadata: null,
+    },
+  });
+
+  renderVideoCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('REAL', { selector: '.verdict-badge' });
+  expect(screen.getByText(/no technical metadata could be read/i)).toBeInTheDocument();
+});

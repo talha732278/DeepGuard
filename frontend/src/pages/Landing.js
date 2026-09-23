@@ -10,6 +10,7 @@ import {
   Sparkles,
   ArrowRight,
 } from 'lucide-react';
+import ThemeToggle from '../components/ThemeToggle';
 
 const fadeUp = {
   hidden: { opacity: 0, y: 20 },
@@ -35,6 +36,7 @@ function Landing({ isLoggedIn }) {
             <span className="brand-mark"><ShieldCheck size={22} strokeWidth={2} /></span>DeepGuard
           </div>
           <div className="landing-nav-links">
+            <ThemeToggle />
             <Link to="/transparency" className="nav-btn">Model Transparency</Link>
             {isLoggedIn ? (
               <Link to="/dashboard" className="nav-btn nav-btn-primary">Go to Dashboard</Link>

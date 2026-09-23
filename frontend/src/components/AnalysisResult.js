@@ -1,0 +1,322 @@
+import { useEffect, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { AlertTriangle, FileDown, HelpCircle } from 'lucide-react';
+import { useDashboard } from '../context/DashboardContext';
+import { getErrorMessage } from '../api';
+import {
+  badgeClass, detectionLabel, heatmapUrl, sigKind, sigLabel, formatFileSize,
+  verdictOptionsFor, timelineBucket, timelineLabel, formatTimestamp,
+  buildTimelineSegments, METADATA_LABELS,
+} from '../utils/dashboardHelpers';
+
+// Shared "here's what we found" block — the verdict banner, confirm-verdict
+// prompt, PDF download, evidence hash, signal readout, and the expandable
+// report detail (timeline / metadata / C2PA / Grad-CAM). Used by both
+// ImageCheck and VideoCheck so this logic isn't duplicated per page.
+function AnalysisResult({ result, onResultChange, onError }) {
+  const { confirmingId, handleConfirmVerdict, downloadingId, handleDownloadReport } = useDashboard();
+  const [selectedFrame, setSelectedFrame] = useState(null);
+
+  useEffect(() => {
+    setSelectedFrame(null);
+  }, [result?.id]);
+
+  if (!result) return null;
+
+  const onConfirm = async (verdict) => {
+    onError('');
+    try {
+      const updated = await handleConfirmVerdict(result.id, verdict);
+      onResultChange(updated);
+    } catch (err) {
+      onError(getErrorMessage(err, 'Could not save your confirmation. Please try again.'));
+    }
+  };
+
+  const onDownload = async () => {
+    onError('');
+    try {
+      await handleDownloadReport(result.id);
+    } catch (err) {
+      onError(getErrorMessage(err, 'Could not download the report. Please try again.'));
+    }
+  };
+
+  return (
+    <AnimatePresence>
+      <motion.div
+        initial={{ opacity: 0, y: 12, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+      >
+        <div className={`result-banner ${badgeClass(result.verdict)}`}>
+          <div>
+            <div className="result-check-label">{detectionLabel(result)}</div>
+            <div className={`verdict-badge ${badgeClass(result.verdict)}`}>{result.verdict}</div>
+            <div className="confidence-text">Confidence {result.confidence.toFixed(1)}%</div>
+            {result.review_status === 'needs_confirmation' && (
+              <div className="confirm-prompt">
+                <div className="confirm-prompt-label">
+                  <HelpCircle size={12} style={{ verticalAlign: -2, marginRight: 6 }} />
+                  We couldn't get a clear enough look at this file to call it — which is it, really?
+                </div>
+                <div className="confirm-options">
+                  {verdictOptionsFor(result).map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      className="confirm-option-btn"
+                      onClick={() => onConfirm(opt)}
+                      disabled={confirmingId === result.id}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {result.review_status === 'confirmed' && result.original_verdict && (
+              <div className="confirmed-note">
+                The model originally flagged this UNCERTAIN — you confirmed it as {result.verdict}.
+              </div>
+            )}
+            {result.analysis_meta?.compression?.heavily_compressed && (
+              <div className="compression-note">
+                <AlertTriangle size={12} style={{ verticalAlign: -2, marginRight: 6 }} />
+                This file appears heavily compressed (common after WhatsApp, Instagram, or repeated
+                re-sharing) — detection accuracy may be reduced.
+              </div>
+            )}
+            <button
+              type="button"
+              className="download-report-btn"
+              onClick={onDownload}
+              disabled={downloadingId === result.id}
+            >
+              <FileDown size={13} style={{ verticalAlign: -2, marginRight: 6 }} />
+              {downloadingId === result.id ? 'Preparing…' : 'Download Report (PDF)'}
+            </button>
+            {result.file_hash && (
+              <div className="evidence-hash">
+                <span className="evidence-hash-label">SHA-256</span>
+                <span className="evidence-hash-value">{result.file_hash}</span>
+              </div>
+            )}
+          </div>
+
+          {result.class_scores && (
+            <div className="signal-readout">
+              {Object.entries(result.class_scores)
+                .sort((a, b) => b[1] - a[1])
+                .map(([key, pct]) => (
+                  <div className="sig-row" key={key}>
+                    <div className="sig-top">
+                      <span>{sigLabel(key)}</span>
+                      <b>{pct.toFixed(1)}%</b>
+                    </div>
+                    <div className="sig-track">
+                      <div className={`sig-fill ${sigKind(key)}`} style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
+
+          {result.explanation && (
+            <div className="report-detail">
+              <h3>Detection Report</h3>
+              <p>{result.explanation}</p>
+              {result.timeline && result.timeline.length > 0 && (
+                <div className="frame-timeline">
+                  <div className="frame-timeline-label">
+                    Frame-by-frame timeline
+                    <span className="frame-timeline-hint">click a frame to inspect it below</span>
+                  </div>
+                  <div className="timeline-track">
+                    {result.timeline.map((entry, i) => (
+                      <div
+                        key={i}
+                        className={`timeline-seg ${timelineBucket(entry.fake_pct)} ${selectedFrame === entry ? 'selected' : ''}`}
+                        title={`${formatTimestamp(entry.time)} — ${timelineLabel(entry.fake_pct)} (${entry.fake_pct}% fake signal) — click to inspect`}
+                        onClick={() => entry.heatmap_path && setSelectedFrame(entry)}
+                        role={entry.heatmap_path ? 'button' : undefined}
+                      />
+                    ))}
+                  </div>
+                  <div className="timeline-axis">
+                    <span>{formatTimestamp(result.timeline[0].time)}</span>
+                    <span>{formatTimestamp(result.timeline[result.timeline.length - 1].time)}</span>
+                  </div>
+                  <div className="timeline-summary">
+                    {buildTimelineSegments(result.timeline).map((seg, i, arr) => (
+                      <span key={i} className={`timeline-summary-seg ${seg.bucket}`}>
+                        {formatTimestamp(seg.start)}
+                        {seg.end !== seg.start ? `–${formatTimestamp(seg.end)}` : ''} {seg.label}
+                        {i < arr.length - 1 ? ' → ' : ''}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="file-metadata">
+                <div className="frame-timeline-label">File metadata</div>
+                {result.file_metadata ? (
+                  <ul className="metadata-list">
+                    {Object.entries(METADATA_LABELS)
+                      .filter(([key]) => result.file_metadata[key] !== undefined)
+                      .map(([key, label]) => (
+                        <li key={key}>
+                          <span className="metadata-key">{label}</span>
+                          <span className="metadata-value">{result.file_metadata[key]}</span>
+                        </li>
+                      ))}
+                    {result.file_metadata.gps_latitude && result.file_metadata.gps_longitude && (
+                      <li>
+                        <span className="metadata-key">Location</span>
+                        <a
+                          className="metadata-value metadata-map-link"
+                          href={`https://www.google.com/maps?q=${result.file_metadata.gps_latitude},${result.file_metadata.gps_longitude}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          View on map
+                        </a>
+                      </li>
+                    )}
+                  </ul>
+                ) : (
+                  <p className="metadata-empty">
+                    {result.media_type === 'image'
+                      ? 'No embedded metadata found in this file — common for AI-generated images and photos shared through apps that strip EXIF data.'
+                      : 'No technical metadata could be read from this file.'}
+                  </p>
+                )}
+              </div>
+              <div className="provenance-block">
+                <div className="frame-timeline-label">Content provenance (C2PA)</div>
+                {result.provenance ? (
+                  <ul className="metadata-list">
+                    {result.provenance.claim_generator && (
+                      <li>
+                        <span className="metadata-key">Created With</span>
+                        <span className="metadata-value">{result.provenance.claim_generator}</span>
+                      </li>
+                    )}
+                    {result.provenance.signer && (
+                      <li>
+                        <span className="metadata-key">Signed By</span>
+                        <span className="metadata-value">{result.provenance.signer}</span>
+                      </li>
+                    )}
+                    {result.provenance.digital_source_type && (
+                      <li>
+                        <span className="metadata-key">Declared Source</span>
+                        <span className="metadata-value">{result.provenance.digital_source_type}</span>
+                      </li>
+                    )}
+                    <li>
+                      <span className="metadata-key">Status</span>
+                      <span className={`metadata-value provenance-status ${result.provenance.validated ? 'trusted' : 'untrusted'}`}>
+                        {result.provenance.validated
+                          ? 'Verified (trusted signer)'
+                          : `Present, not verified (${result.provenance.validation_state})`}
+                      </span>
+                    </li>
+                  </ul>
+                ) : (
+                  <p className="metadata-empty">
+                    No Content Credentials (C2PA) found in this file — most images and videos today don't carry one; adoption is still early.
+                  </p>
+                )}
+              </div>
+              {result.analysis_meta && (
+                <div className="analysis-meta-block">
+                  <div className="frame-timeline-label">Analysis info</div>
+                  <ul className="metadata-list">
+                    {result.analysis_meta.model_version && (
+                      <li>
+                        <span className="metadata-key">Model Version</span>
+                        <span className="metadata-value">{result.analysis_meta.model_version}</span>
+                      </li>
+                    )}
+                    {result.analysis_meta.duration_seconds != null && (
+                      <li>
+                        <span className="metadata-key">Processing Time</span>
+                        <span className="metadata-value">{result.analysis_meta.duration_seconds.toFixed(2)}s</span>
+                      </li>
+                    )}
+                    {result.analysis_meta.file_size_bytes != null && (
+                      <li>
+                        <span className="metadata-key">File Size</span>
+                        <span className="metadata-value">{formatFileSize(result.analysis_meta.file_size_bytes)}</span>
+                      </li>
+                    )}
+                    {result.analysis_meta.face_count != null && (
+                      <li>
+                        <span className="metadata-key">Faces Detected</span>
+                        <span className="metadata-value">{result.analysis_meta.face_count}</span>
+                      </li>
+                    )}
+                    {result.analysis_meta.compression?.estimated_jpeg_quality != null && (
+                      <li>
+                        <span className="metadata-key">Estimated JPEG Quality</span>
+                        <span className="metadata-value">
+                          {result.analysis_meta.compression.estimated_jpeg_quality}%
+                          {result.analysis_meta.compression.heavily_compressed ? ' (heavily compressed)' : ''}
+                        </span>
+                      </li>
+                    )}
+                    {result.analysis_meta.compression?.bits_per_pixel != null && (
+                      <li>
+                        <span className="metadata-key">Video Compression</span>
+                        <span className="metadata-value">
+                          {result.analysis_meta.compression.bits_per_pixel} bits/pixel
+                          {result.analysis_meta.compression.heavily_compressed ? ' (heavily compressed)' : ''}
+                        </span>
+                      </li>
+                    )}
+                    {result.analysis_meta.report_download_count > 0 && (
+                      <li>
+                        <span className="metadata-key">Report Downloads</span>
+                        <span className="metadata-value">{result.analysis_meta.report_download_count}</span>
+                      </li>
+                    )}
+                  </ul>
+                </div>
+              )}
+              {result.heatmap_path && (
+                <>
+                  <div className="heatmap-frame">
+                    <div className="heatmap-frame-header">
+                      <span>
+                        GRAD-CAM &middot; {selectedFrame ? `FRAME AT ${formatTimestamp(selectedFrame.time)}` : 'FOCUS REGION'}
+                      </span>
+                      {selectedFrame ? (
+                        <button type="button" className="heatmap-frame-reset" onClick={() => setSelectedFrame(null)}>
+                          &larr; back to most suspicious frame
+                        </button>
+                      ) : (
+                        <span className="rec"><span className="rec-dot" />ANALYZED</span>
+                      )}
+                    </div>
+                    <img
+                      src={heatmapUrl(selectedFrame ? selectedFrame.heatmap_path : result.heatmap_path)}
+                      alt="Detection heatmap"
+                    />
+                  </div>
+                  <p className="heatmap-caption">
+                    {selectedFrame
+                      ? `Showing what the model focused on at ${formatTimestamp(selectedFrame.time)} (${timelineLabel(selectedFrame.fake_pct)}, ${selectedFrame.fake_pct}% fake signal). Click another frame above, or reset to the most suspicious one.`
+                      : 'Highlighted (warm-colored) regions show where the model focused most when making its decision. Click any frame above to inspect it individually.'}
+                  </p>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </motion.div>
+    </AnimatePresence>
+  );
+}
+
+export default AnalysisResult;

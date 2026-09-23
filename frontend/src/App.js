@@ -4,8 +4,12 @@ import Landing from './pages/Landing';
 import Login from './pages/Login';
 import Signup from './pages/Signup';
 import VerifyEmail from './pages/VerifyEmail';
-import Dashboard from './pages/Dashboard';
 import Transparency from './pages/Transparency';
+import DashboardShell from './components/DashboardShell';
+import Overview from './pages/dashboard/Overview';
+import ImageCheck from './pages/dashboard/ImageCheck';
+import VideoCheck from './pages/dashboard/VideoCheck';
+import History from './pages/dashboard/History';
 
 function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(!!localStorage.getItem('token'));
@@ -26,8 +30,13 @@ function App() {
         <Route path="/transparency" element={<Transparency />} />
         <Route
           path="/dashboard"
-          element={isLoggedIn ? <Dashboard onLogout={() => setIsLoggedIn(false)} /> : <Navigate to="/login" />}
-        />
+          element={isLoggedIn ? <DashboardShell onLogout={() => setIsLoggedIn(false)} /> : <Navigate to="/login" />}
+        >
+          <Route index element={<Overview />} />
+          <Route path="image" element={<ImageCheck />} />
+          <Route path="video" element={<VideoCheck />} />
+          <Route path="history" element={<History />} />
+        </Route>
         <Route path="*" element={<Navigate to="/" />} />
       </Routes>
     </BrowserRouter>

@@ -18,6 +18,38 @@
   --radius-pill: 999px;
   --sans: "Montserrat", Avenir, "Segoe UI", sans-serif;
   --mono: "IBM Plex Mono", monospace;
+  /* Fixed (not redefined in the light-theme override below) — the
+     button ":hover" invert effect always flips to a light block with
+     dark text, regardless of the current theme. --ink flips per theme
+     so it can't be reused here without breaking in light mode. */
+  --invert-bg: #f7f7f2;
+  --invert-ink: #14140f;
+}
+
+/* Light theme override — dark (above) stays the default so nothing changes
+   for anyone who never touches the toggle. Only surface/ink tokens are
+   redefined; --pink/--green/--red/--amber stay the same brand accents in
+   both themes. */
+[data-theme="light"] {
+  --bg: #f7f6f3;
+  --panel: #ffffff;
+  --panel2: #f1efe9;
+  --line: #e4e1d8;
+  --line-bright: #d2cdbe;
+  --ink: #17160f;
+  --ink-dim: #6b665a;
+  --pink-ink: #14140f;
+  /* --green/--red/--amber are tuned bright for readability against the
+     dark theme's near-black panels. Used directly as text color in many
+     places (verdict badges, "ONLINE" status, timeline labels) with no
+     background of their own, so on light panels they need darker,
+     higher-contrast shades of the same colors rather than the dark
+     theme's values — --pink is deliberately NOT overridden here, it's
+     the confirmed exact Gumroad brand color and always pairs with a
+     solid fill + dark --pink-ink text, which stays readable either way. */
+  --green: #167a3f;
+  --red: #c22a3a;
+  --amber: #8a5a00;
 }
 
 * {
@@ -96,9 +128,9 @@ a { color: inherit; }
 
 .btn:hover, .cta-btn-primary:hover, .analyze-btn:hover:not(:disabled), .auth-card button:hover {
   transform: translate(-2px, -2px);
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--pink-ink);
+  background: var(--invert-bg);
+  border-color: var(--invert-bg);
+  color: var(--invert-ink);
   box-shadow: 3px 3px 0 var(--pink);
 }
 
@@ -243,11 +275,93 @@ a { color: inherit; }
   margin-bottom: 14px;
 }
 
-/* --- Dashboard --- */
-.dashboard-wrapper {
-  max-width: 920px;
-  margin: 0 auto;
-  padding: 30px 20px 100px;
+/* ============================================================
+   App Shell — sidebar + top bar, wraps every authenticated
+   dashboard page (src/components/DashboardShell.js)
+   ============================================================ */
+
+.app-shell {
+  display: flex;
+  min-height: 100vh;
+}
+
+.sidebar {
+  flex: none;
+  width: 250px;
+  background: var(--panel);
+  border-right: 1.5px solid var(--line);
+  padding: 22px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 800 1.25rem var(--sans);
+  color: var(--ink);
+  text-decoration: none;
+  padding: 0 8px;
+}
+
+.sidebar-brand .brand-mark {
+  display: inline-flex;
+  color: var(--pink);
+}
+
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sidebar-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: var(--radius-sm);
+  font: 600 14px/1 var(--sans);
+  color: var(--ink-dim);
+  text-decoration: none;
+  border: 1.5px solid transparent;
+  cursor: pointer;
+  background: transparent;
+  transition: transform 0.15s, box-shadow 0.15s, color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.sidebar-nav-item:hover {
+  color: var(--ink);
+  border-color: var(--line-bright);
+  transform: translate(-2px, -2px);
+  box-shadow: 3px 3px 0 var(--line-bright);
+}
+
+.sidebar-nav-item.active {
+  color: var(--pink-ink);
+  background: var(--pink);
+  border-color: var(--pink);
+}
+
+.sidebar-nav-item.active:hover {
+  box-shadow: 3px 3px 0 var(--line-bright);
+}
+
+.app-shell-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 28px;
+  border-bottom: 1.5px solid var(--line);
 }
 
 .console-statusbar {
@@ -257,7 +371,6 @@ a { color: inherit; }
   flex-wrap: wrap;
   gap: 8px 20px;
   padding: 11px 18px;
-  margin-bottom: 22px;
   border: 1.5px solid var(--line);
   border-radius: var(--radius-pill);
   background: var(--panel);
@@ -267,44 +380,207 @@ a { color: inherit; }
 
 .console-statusbar b { color: var(--green); font-weight: 700; }
 
-.dashboard-header {
+.topbar .console-statusbar {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.sidebar-toggle-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border: 1.5px solid var(--line-bright);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.sidebar-backdrop {
+  display: none;
+}
+
+.app-shell-content {
+  flex: 1;
+  padding: 30px 28px 100px;
+  max-width: 1000px;
+  width: 100%;
+}
+
+/* --- User menu (top-right avatar dropdown) --- */
+.user-menu {
+  position: relative;
+  flex: none;
+}
+
+.user-menu-trigger {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 12px 6px 6px;
+  border: 1.5px solid var(--line-bright);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.user-menu-trigger:hover { border-color: var(--pink); }
+
+.user-menu-trigger-name {
+  font: 700 13px/1 var(--sans);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-menu-chevron { transition: transform 0.15s; color: var(--ink-dim); }
+.user-menu-chevron.open { transform: rotate(180deg); }
+
+.user-menu-dropdown {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 280px;
+  background: var(--panel);
+  border: 1.5px solid var(--line-bright);
+  border-radius: var(--radius-md);
+  padding: 10px;
+  box-shadow: 6px 6px 0 var(--line);
+  z-index: 40;
+}
+
+.user-menu-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 14px;
+  margin-bottom: 6px;
+  border-bottom: 1.5px solid var(--line);
+}
+
+.user-menu-username { font: 700 14px/1.4 var(--sans); color: var(--ink); }
+.user-menu-email {
+  font: 500 12px/1.4 var(--sans);
+  color: var(--ink-dim);
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: 600 13.5px/1 var(--sans);
+  cursor: pointer;
+  text-align: left;
+}
+
+.user-menu-item:hover { background: var(--panel2); color: var(--pink); }
+
+.user-menu-theme-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 36px;
-  padding-bottom: 20px;
-  border-bottom: 1.5px solid var(--line-bright);
+  cursor: default;
 }
 
-.dashboard-header h1 {
-  font-size: 2rem;
+.user-menu-theme-row:hover { background: transparent; color: var(--ink); }
+
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1.5px solid var(--line-bright);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.theme-toggle-btn:hover { border-color: var(--pink); color: var(--pink); }
+
+.user-menu-password-form {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 10px 10px;
+}
+
+.user-menu-password-form input {
+  padding: 10px 12px;
+  border: 1.5px solid var(--line-bright);
+  border-radius: var(--radius-sm);
+  font-family: var(--sans);
+  font-size: 0.85rem;
+  background: var(--panel2);
   color: var(--ink);
 }
 
-.dashboard-header .tagline {
-  font: 500 13px/1.6 var(--sans);
-  color: var(--ink-dim);
-  margin-top: 6px;
+.user-menu-password-form input:focus { outline: none; border-color: var(--pink); }
+.user-menu-password-form .btn { align-self: stretch; justify-content: center; }
+
+.user-menu-logout { color: var(--red); margin-top: 4px; }
+.user-menu-logout:hover { background: rgba(255,92,108,0.1); color: var(--red); }
+
+@media (max-width: 880px) {
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 50;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+    box-shadow: 6px 0 0 rgba(0,0,0,0.15);
+  }
+
+  .sidebar.open { transform: translateX(0); }
+
+  .sidebar-toggle-btn { display: inline-flex; }
+
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.5);
+    z-index: 45;
+  }
+
+  .topbar { padding: 14px 16px; }
+  .app-shell-content { padding: 20px 16px 80px; }
+  .user-menu-trigger-name { display: none; }
 }
 
 /* --- Profile / stats card --- */
-.profile-header-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-top: -10px;
-  margin-bottom: 22px;
-}
+.profile-overview-meta { margin-bottom: 22px; }
 
-.profile-avatar {
+.avatar-circle {
   flex: none;
-  width: 44px;
-  height: 44px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font: 800 17px var(--sans);
+  font-family: var(--sans);
+  font-weight: 800;
   color: var(--pink-ink);
 }
 
@@ -318,46 +594,6 @@ a { color: inherit; }
 }
 
 .profile-meta-dot { opacity: 0.5; }
-
-.profile-password-toggle {
-  display: inline-flex;
-  align-items: center;
-  margin-left: 4px;
-  background: transparent;
-  border: none;
-  color: var(--pink);
-  font: 600 12px/1 var(--sans);
-  cursor: pointer;
-  padding: 0;
-}
-
-.profile-password-toggle:hover { text-decoration: underline; }
-
-.profile-password-form {
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-width: 340px;
-  margin-bottom: 22px;
-}
-
-.profile-password-form input {
-  padding: 11px 13px;
-  border: 1.5px solid var(--line-bright);
-  border-radius: var(--radius-sm);
-  font-family: var(--sans);
-  font-size: 0.9rem;
-  background: var(--panel2);
-  color: var(--ink);
-}
-
-.profile-password-form input:focus {
-  outline: none;
-  border-color: var(--pink);
-}
-
-.profile-password-form .btn { align-self: flex-start; }
 
 .profile-password-success {
   font: 600 12.5px/1.5 var(--sans);
@@ -1267,7 +1503,7 @@ tr:hover td { background: var(--panel2); }
 }
 
 .honesty-section {
-  background: var(--black);
+  background: var(--bg);
   color: var(--ink);
   padding: 96px 0;
   text-align: center;

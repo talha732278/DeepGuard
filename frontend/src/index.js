@@ -3,6 +3,10 @@ import ReactDOM from 'react-dom/client';
 import './index.css';
 import App from './App';
 import reportWebVitals from './reportWebVitals';
+import { applyTheme, getStoredTheme } from './utils/theme';
+
+// Applied before the first render so there's no flash of the wrong theme.
+applyTheme(getStoredTheme());
 
 const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(

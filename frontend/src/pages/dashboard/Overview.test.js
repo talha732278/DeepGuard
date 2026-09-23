@@ -1,0 +1,80 @@
+import { screen } from '@testing-library/react';
+import Overview from './Overview';
+import { getMyUploads, getMyStats } from '../../api';
+import { renderWithProviders, emptyStats } from '../../test-utils/renderWithProviders';
+
+jest.mock('../../api', () => ({
+  analyzeImage: jest.fn(),
+  analyzeVideo: jest.fn(),
+  getMyUploads: jest.fn(),
+  getMyStats: jest.fn(),
+  downloadReport: jest.fn(),
+  confirmVerdict: jest.fn(),
+  changePassword: jest.fn(),
+  getErrorMessage: (err, fallback) => err?.response?.data?.detail || fallback,
+}));
+
+beforeEach(() => {
+  getMyUploads.mockReset();
+  getMyStats.mockReset();
+  getMyUploads.mockResolvedValue({ data: [] });
+});
+
+test('is not rendered until real stats have loaded', async () => {
+  let resolveStats;
+  getMyStats.mockReturnValue(new Promise((resolve) => { resolveStats = resolve; }));
+
+  renderWithProviders(<Overview />);
+  expect(screen.queryByText('Your Dashboard')).not.toBeInTheDocument();
+
+  resolveStats({ data: emptyStats });
+  expect(await screen.findByText('Your Dashboard')).toBeInTheDocument();
+});
+
+test('shows the real error message instead of a blank page when stats fails to load', async () => {
+  getMyStats.mockRejectedValue({ response: { data: { detail: 'Could not validate credentials' } } });
+
+  renderWithProviders(<Overview />);
+  expect(await screen.findByText('Your Dashboard')).toBeInTheDocument();
+  expect(screen.getByText('Could not validate credentials')).toBeInTheDocument();
+});
+
+test('shows real totals, verdict breakdown, and trust signals from the API', async () => {
+  getMyStats.mockResolvedValue({
+    data: {
+      ...emptyStats,
+      total_scans: 5, images_checked: 3, videos_checked: 2,
+      video_checks_by_type: { deepfake: 1, ai_generated: 1 },
+      verdict_breakdown: {
+        image: { REAL: 2, FAKE: 1 },
+        deepfake_faceswap: { FACESWAP: 1 },
+        ai_generated_video: { REAL: 1 },
+      },
+      uploads_with_exif: 2, uploads_with_c2pa: 1, self_confirmed_count: 1,
+      average_confidence: 87.5, most_common_format: 'jpg',
+      duplicate_files: [{ file_hash: 'abc', count: 2 }],
+    },
+  });
+
+  renderWithProviders(<Overview />);
+  expect(await screen.findByText('Your Dashboard')).toBeInTheDocument();
+  expect(screen.getByText('user@example.com')).toBeInTheDocument();
+  expect(screen.getByText('@testuser')).toBeInTheDocument();
+  expect(screen.getByText('5')).toBeInTheDocument();
+  expect(screen.getByText('87.5%')).toBeInTheDocument();
+  expect(screen.getByText('REAL 2')).toBeInTheDocument();
+  expect(screen.getByText('FACESWAP 1')).toBeInTheDocument();
+  expect(screen.getByText('2 with EXIF metadata')).toBeInTheDocument();
+  expect(screen.getByText("You've uploaded 1 file more than once.")).toBeInTheDocument();
+});
+
+test('omits the breakdown/duplicate sections for a brand-new user with no scans', async () => {
+  getMyStats.mockResolvedValue({ data: emptyStats });
+
+  renderWithProviders(<Overview />);
+  expect(await screen.findByText('Your Dashboard')).toBeInTheDocument();
+  expect(screen.queryByText(/Most common format:/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/uploaded.*more than once/)).not.toBeInTheDocument();
+  expect(screen.getAllByText('0').length).toBeGreaterThan(0);
+  expect(screen.getByText('—')).toBeInTheDocument();
+});
