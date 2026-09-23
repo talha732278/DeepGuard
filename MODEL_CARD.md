@@ -201,6 +201,75 @@ video frame without parsing the codec bitstream directly. That threshold is
 a standard video-encoding heuristic, not measured the same way the number
 above was — flagged as such in the code comment.
 
+## Ensemble/multi-signal detection — explored, not adopted (2026-09-23)
+
+Every production model here is a single spatial CNN (the deepfake/face-swap
+model adds a temporal GRU on cached CNN features, but still only one signal
+type). The DF26 results above show the real cost of that: near-chance
+performance against generators the CNN never trained on. The deepfake-
+detection literature suggests combining genuinely different signal types —
+spatial CNN, frequency-domain artifacts, facial-landmark geometry — into an
+ensemble can generalize better than any one signal alone, since a generator
+that fools a spatial CNN doesn't necessarily fool a frequency-domain or
+geometry-based classifier the same way. Three candidate signals were built
+and rigorously evaluated against the held-out val splits already used by
+the production models — same protocol as every other measured result in
+this file (no train/val leakage, held-out fusion evaluation, real data).
+
+**Methodology, applied identically to all three:** train a classifier on
+the candidate signal alone (to measure standalone quality), then check
+*error overlap* against the relevant production model — of the cases the
+production model gets wrong, what fraction does the candidate signal get
+right? — before ever building a fusion layer, since a signal whose errors
+are a strict subset of the CNN's errors is redundant regardless of how
+fusion is implemented. Where overlap looked promising, a learned fusion
+classifier (logistic regression on `[cnn_prob, signal_prob, cnn_confidence]`)
+was trained on part of the val set and evaluated on a genuinely held-out
+remainder of it, compared against the production model alone on that same
+held-out slice.
+
+| Signal | Data / model | Standalone acc / AUC | Recovers of CNN's errors | Learned-fusion delta vs. CNN alone |
+|---|---|---|---|---|
+| Radial-bin FFT power spectrum (64-dim MLP) | Image model's 30k train/6k val split | 74.00% / 0.8180 | 38.7% | +0.12 pt acc / -0.0079 AUC |
+| 2D log-magnitude FFT spectrum (small CNN, 64x64) | Same split | 76.50% / 0.8514 | 43.7% | +0.17 pt acc / -0.0047 AUC |
+| Facial-landmark geometry (11 hand-crafted ratios, GRU) | Deepfake/face-swap model's 800 train/200 val FaceForensics videos, mediapipe FaceLandmarker (478 points incl. iris) | 54.50% / 0.7063 | 30.8% (of only 13 CNN errors) | +0.00 pt acc |
+| Raw normalized landmark coordinates (956-dim, GRU) | Same video split | 56.00% acc / **0.6220 AUC** (worse — collapsed to never predicting "faceswap") | not tested (strictly worse than the ratio variant on every metric) | not tested |
+
+**Honest conclusion: none of these signals produced a defensible accuracy
+improvement once properly fused and evaluated on held-out data**, despite
+each catching some genuinely different mistakes in isolation (the
+"recovers of CNN's errors" column is real and non-trivial for the first
+three). A naive weighted-average fusion consistently made accuracy *worse*
+than the CNN alone — averaging also drags down cases the CNN already had
+right. A properly learned fusion recovered that loss but only back to
+roughly flat (+0.0 to +0.17 accuracy points on a few-thousand-sample
+held-out slice — within noise, not a real effect) — the errors each signal
+fixes and the new errors it introduces roughly cancel out. The video
+landmark signal was the weakest of all: barely above the ~50% majority-
+class baseline standalone, and the richer raw-coordinate variant made
+things worse (lower ROC-AUC, mode-collapsed to never predicting one of the
+three classes) rather than better — evidence the limiting factor here is
+signal quality/dataset size, not feature-engineering choices, since giving
+the model strictly more raw information did not help.
+
+**Why this is a legitimate result, not a failed attempt:** each candidate
+was benchmarked for CPU feasibility before committing to a full run,
+extracted at full scale against real data (30k images; all 1,000 deepfake/
+face-swap videos), trained with the same held-out-split discipline as every
+adopted model in this project, and evaluated with a fusion protocol
+designed specifically to avoid the trap of eyeballing "some errors got
+fixed" without checking whether new errors were introduced elsewhere. This
+mirrors the earlier, already-documented decision not to adopt MTCNN face-
+cropping for the deepfake/face-swap model (flat accuracy, worse false-
+negative pattern) — a tested hypothesis that didn't pan out, reported
+honestly rather than omitted. Ensemble/multi-signal detection remains the
+one gap-list item genuinely unbuilt, but "unbuilt" here means "tried and
+not adopted," not "never attempted." The most likely path to a real
+improvement is more/better-labeled training data (the Celeb-DF++/AVGen-
+Bench/GenVidBench expansion already planned for the upgraded machine) — see
+the DF26 section above — rather than more signal-type variants on the
+existing generator-narrow training data.
+
 ## Confidence-aware verdicts (2026-09-15, replaced 2026-09-17)
 
 All three production endpoints (`predict_image`, `analyze_deepfake`,

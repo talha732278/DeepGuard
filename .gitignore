@@ -25,6 +25,19 @@ checkpoints_video_synthetic/
 checkpoints_video_v2/
 checkpoints_video_v2_faces/
 checkpoints_video_v2_temporal/
+checkpoints_landmark_gru/
+checkpoints_landmark_raw_gru/
+
+# Ensemble-experiment feature caches (regenerable — see MODEL_CARD.md's
+# "Ensemble/multi-signal detection — explored, not adopted" section)
+train_landmark_features.pt
+val_landmark_features.pt
+train_landmark_raw_sequences.pt
+val_landmark_raw_sequences.pt
+landmark_gru_eval_result.json
+*_extract.log
+*_train.log
+cnn_val_eval.log
 
 # Archived/superseded models — see MODEL_CARD.md (large, not deleted for
 # safety since there's no git history here to recover them from)
