@@ -15,6 +15,12 @@ export const verifyEmail = (token) =>
 export const resendVerification = (email) =>
   axios.post(`${API_URL}/resend-verification`, { email });
 
+export const forgotPassword = (email) =>
+  axios.post(`${API_URL}/forgot-password`, { email });
+
+export const resetPassword = (token, newPassword) =>
+  axios.post(`${API_URL}/reset-password`, { token, new_password: newPassword });
+
 export const login = async (email, password) => {
   const form = new URLSearchParams();
   form.append('username', email);
@@ -44,8 +50,18 @@ export const analyzeVideo = (file, detectionType) => {
 // Pull FastAPI's error detail out of a failed request, falling back to a
 // generic message — used so real backend errors (invalid file, wrong
 // category, etc.) reach the user instead of a silent/generic failure.
-export const getErrorMessage = (err, fallback = 'Something went wrong. Please try again.') =>
-  err.response?.data?.detail || fallback;
+export const getErrorMessage = (err, fallback = 'Something went wrong. Please try again.') => {
+  const detail = err.response?.data?.detail;
+  if (typeof detail === 'string' && detail) return detail;
+  // FastAPI validation errors (422) send `detail` as a list of
+  // {loc, msg, type} objects, not a string — rendering that directly
+  // crashes React ("Objects are not valid as a React child").
+  if (Array.isArray(detail) && detail.length) {
+    const messages = detail.map((d) => (typeof d === 'string' ? d : d?.msg)).filter(Boolean);
+    if (messages.length) return messages.join(', ');
+  }
+  return fallback;
+};
 
 export const getMyUploads = () => axios.get(`${API_URL}/my-uploads`, authHeader());
 

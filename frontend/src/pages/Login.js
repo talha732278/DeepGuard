@@ -59,6 +59,7 @@ function Login({ onLogin }) {
           <input type="password" placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} required />
           <button type="submit">Log In</button>
         </form>
+        <p className="switch-link"><Link to="/forgot-password">Forgot your password?</Link></p>
         <p className="switch-link">No account? <Link to="/signup">Sign up</Link></p>
       </motion.div>
     </div>

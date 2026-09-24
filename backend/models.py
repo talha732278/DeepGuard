@@ -14,6 +14,8 @@ class User(Base):
     is_verified = Column(Boolean, default=False)
     verification_token_hash = Column(String, nullable=True)
     verification_token_expires = Column(DateTime, nullable=True)
+    reset_token_hash = Column(String, nullable=True)
+    reset_token_expires = Column(DateTime, nullable=True)
     uploads = relationship("Upload", back_populates="owner")
 
 class Upload(Base):

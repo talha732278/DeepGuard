@@ -30,16 +30,31 @@ test('renders email, username and password fields with a submit button', () => {
   expect(screen.getByRole('button', { name: /sign up/i })).toBeInTheDocument();
 });
 
+test('disables Sign Up until the password satisfies every strength rule, showing green checks as each one passes', () => {
+  renderSignup();
+  const submitBtn = screen.getByRole('button', { name: /sign up/i });
+  expect(submitBtn).toBeDisabled();
+
+  fireEvent.change(screen.getByPlaceholderText('Password'), { target: { value: 'nouppercase123!' } });
+  expect(submitBtn).toBeDisabled();
+  expect(screen.getByText('Uppercase').closest('li')).not.toHaveClass('password-check-passed');
+  expect(screen.getByText('Lowercase').closest('li')).toHaveClass('password-check-passed');
+
+  fireEvent.change(screen.getByPlaceholderText('Password'), { target: { value: 'StrongPass123!' } });
+  expect(submitBtn).toBeEnabled();
+  expect(screen.getByText('Uppercase').closest('li')).toHaveClass('password-check-passed');
+});
+
 test('calls the real signup API with email, username and password, then shows a check-your-email screen', async () => {
   signup.mockResolvedValueOnce({});
   renderSignup();
 
   fireEvent.change(screen.getByPlaceholderText('Email'), { target: { value: 'user@example.com' } });
   fireEvent.change(screen.getByPlaceholderText('Username'), { target: { value: 'newuser' } });
-  fireEvent.change(screen.getByPlaceholderText('Password'), { target: { value: 'secret123' } });
+  fireEvent.change(screen.getByPlaceholderText('Password'), { target: { value: 'StrongPass123!' } });
   fireEvent.click(screen.getByRole('button', { name: /sign up/i }));
 
-  await waitFor(() => expect(signup).toHaveBeenCalledWith('user@example.com', 'newuser', 'secret123'));
+  await waitFor(() => expect(signup).toHaveBeenCalledWith('user@example.com', 'newuser', 'StrongPass123!'));
   expect(await screen.findByText('Check your email')).toBeInTheDocument();
   expect(screen.getByText('user@example.com')).toBeInTheDocument();
 });
@@ -50,7 +65,7 @@ test('shows the real backend error message on failed signup, not a generic one',
 
   fireEvent.change(screen.getByPlaceholderText('Email'), { target: { value: 'user@example.com' } });
   fireEvent.change(screen.getByPlaceholderText('Username'), { target: { value: 'taken' } });
-  fireEvent.change(screen.getByPlaceholderText('Password'), { target: { value: 'secret123' } });
+  fireEvent.change(screen.getByPlaceholderText('Password'), { target: { value: 'StrongPass123!' } });
   fireEvent.click(screen.getByRole('button', { name: /sign up/i }));
 
   expect(await screen.findByText('Username already taken')).toBeInTheDocument();
@@ -63,7 +78,7 @@ test('can resend the verification email from the check-your-email screen', async
 
   fireEvent.change(screen.getByPlaceholderText('Email'), { target: { value: 'user@example.com' } });
   fireEvent.change(screen.getByPlaceholderText('Username'), { target: { value: 'newuser' } });
-  fireEvent.change(screen.getByPlaceholderText('Password'), { target: { value: 'secret123' } });
+  fireEvent.change(screen.getByPlaceholderText('Password'), { target: { value: 'StrongPass123!' } });
   fireEvent.click(screen.getByRole('button', { name: /sign up/i }));
 
   await screen.findByText('Check your email');

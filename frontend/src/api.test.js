@@ -15,4 +15,23 @@ describe('getErrorMessage', () => {
     const err = {};
     expect(getErrorMessage(err)).toBe('Something went wrong. Please try again.');
   });
+
+  test('joins FastAPI validation-error detail (a list of {msg} objects) instead of crashing', () => {
+    const err = {
+      response: {
+        data: {
+          detail: [
+            { loc: ['body', 'email'], msg: 'field required', type: 'value_error.missing' },
+            { loc: ['body', 'password'], msg: 'field required', type: 'value_error.missing' },
+          ],
+        },
+      },
+    };
+    expect(getErrorMessage(err)).toBe('field required, field required');
+  });
+
+  test('falls back to the default message when detail is a list with no usable msg fields', () => {
+    const err = { response: { data: { detail: [{}] } } };
+    expect(getErrorMessage(err, 'Invalid email or password')).toBe('Invalid email or password');
+  });
 });

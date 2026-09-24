@@ -29,6 +29,11 @@ test('renders email and password fields with a submit button', () => {
   expect(screen.getByRole('button', { name: /log in/i })).toBeInTheDocument();
 });
 
+test('links to the forgot-password page', () => {
+  renderLogin();
+  expect(screen.getByRole('link', { name: /forgot your password/i })).toHaveAttribute('href', '/forgot-password');
+});
+
 test('calls onLogin and the real login API on successful submit', async () => {
   login.mockResolvedValueOnce({ access_token: 'fake-token' });
   const onLogin = jest.fn();

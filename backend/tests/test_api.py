@@ -201,7 +201,7 @@ def _mark_verified(email):
         db.close()
 
 
-def _signup_and_login(tag="user", password="TestPass123"):
+def _signup_and_login(tag="user", password="TestPass123!"):
     email = _unique_email(tag)
     username = _unique_username(tag)
     resp = client.post("/signup", json={"email": email, "username": username, "password": password})
@@ -240,17 +240,17 @@ def test_signup_then_login_succeeds():
 
 def test_signup_duplicate_email_rejected():
     email = _unique_email("dup")
-    resp1 = client.post("/signup", json={"email": email, "username": _unique_username("dup"), "password": "abc12345"})
+    resp1 = client.post("/signup", json={"email": email, "username": _unique_username("dup"), "password": "TestPass123!"})
     assert resp1.status_code == 200
-    resp2 = client.post("/signup", json={"email": email, "username": _unique_username("dup"), "password": "abc12345"})
+    resp2 = client.post("/signup", json={"email": email, "username": _unique_username("dup"), "password": "TestPass123!"})
     assert resp2.status_code == 400
 
 
 def test_signup_duplicate_username_rejected():
     username = _unique_username("dupname")
-    resp1 = client.post("/signup", json={"email": _unique_email("dupname"), "username": username, "password": "abc12345"})
+    resp1 = client.post("/signup", json={"email": _unique_email("dupname"), "username": username, "password": "TestPass123!"})
     assert resp1.status_code == 200
-    resp2 = client.post("/signup", json={"email": _unique_email("dupname"), "username": username, "password": "abc12345"})
+    resp2 = client.post("/signup", json={"email": _unique_email("dupname"), "username": username, "password": "TestPass123!"})
     assert resp2.status_code == 400
     assert "username" in resp2.json()["detail"].lower()
 
@@ -264,9 +264,47 @@ def test_signup_rejects_invalid_username(bad_username):
     assert resp.status_code == 422
 
 
+@pytest.mark.parametrize("weak_password,missing", [
+    ("short1!", "8 characters"),
+    ("alllowercase123!", "uppercase"),
+    ("ALLUPPERCASE123!", "lowercase"),
+    ("NoDigitsHere!", "number"),
+    ("NoSpecialChar123", "special character"),
+])
+def test_signup_rejects_a_password_missing_any_strength_rule(weak_password, missing):
+    resp = client.post(
+        "/signup",
+        json={"email": _unique_email("weakpw"), "username": _unique_username("weakpw"), "password": weak_password},
+    )
+    assert resp.status_code == 400
+    assert missing in resp.json()["detail"].lower()
+
+
+def test_signup_accepts_a_password_meeting_every_rule():
+    resp = client.post(
+        "/signup",
+        json={"email": _unique_email("strongpw"), "username": _unique_username("strongpw"), "password": "StrongPass123!"},
+    )
+    assert resp.status_code == 200
+
+
+def test_reset_password_also_rejects_a_password_missing_a_strength_rule(monkeypatch):
+    """/reset-password enforces the same full rule as /signup (unlike
+    /me/change-password, which deliberately keeps the older length-only
+    check — see test_change_password_accepts_a_new_password_weaker_than_signup_requires)."""
+    sent = {}
+    monkeypatch.setattr("main._send_reset_email", lambda to_email, token: sent.update(token=token))
+    email, _ = _signup_and_login("resetweak")
+    client.post("/forgot-password", json={"email": email})
+
+    resp = client.post("/reset-password", json={"token": sent["token"], "new_password": "nouppercase123!"})
+    assert resp.status_code == 400
+    assert "uppercase" in resp.json()["detail"].lower()
+
+
 def test_login_wrong_password_rejected():
     email = _unique_email("wrongpw")
-    client.post("/signup", json={"email": email, "username": _unique_username("wrongpw"), "password": "correct-password"})
+    client.post("/signup", json={"email": email, "username": _unique_username("wrongpw"), "password": "CorrectPass123!"})
     _mark_verified(email)
     resp = client.post("/login", data={"username": email, "password": "wrong-password"})
     assert resp.status_code == 401
@@ -276,10 +314,10 @@ def test_login_blocked_before_email_verification():
     email = _unique_email("unverified")
     resp = client.post(
         "/signup",
-        json={"email": email, "username": _unique_username("unverified"), "password": "TestPass123"},
+        json={"email": email, "username": _unique_username("unverified"), "password": "TestPass123!"},
     )
     assert resp.status_code == 200
-    resp = client.post("/login", data={"username": email, "password": "TestPass123"})
+    resp = client.post("/login", data={"username": email, "password": "TestPass123!"})
     assert resp.status_code == 403
     assert "verify" in resp.json()["detail"].lower()
 
@@ -299,7 +337,7 @@ def test_verify_email_flow_unblocks_login(monkeypatch):
     email = _unique_email("verifyflow")
     resp = client.post(
         "/signup",
-        json={"email": email, "username": _unique_username("verifyflow"), "password": "TestPass123"},
+        json={"email": email, "username": _unique_username("verifyflow"), "password": "TestPass123!"},
     )
     assert resp.status_code == 200
     assert sent["to_email"] == email
@@ -316,7 +354,7 @@ def test_verify_email_flow_unblocks_login(monkeypatch):
     resp = client.post("/verify-email", json={"token": sent["token"]})
     assert resp.status_code == 200
 
-    resp = client.post("/login", data={"username": email, "password": "TestPass123"})
+    resp = client.post("/login", data={"username": email, "password": "TestPass123!"})
     assert resp.status_code == 200
 
 
@@ -335,7 +373,7 @@ def test_verify_email_is_idempotent_for_a_still_valid_token(monkeypatch):
     email = _unique_email("doubleverify")
     resp = client.post(
         "/signup",
-        json={"email": email, "username": _unique_username("doubleverify"), "password": "TestPass123"},
+        json={"email": email, "username": _unique_username("doubleverify"), "password": "TestPass123!"},
     )
     assert resp.status_code == 200
 
@@ -359,7 +397,7 @@ def test_resend_verification_for_already_verified_account_is_a_noop():
 
 def test_resend_verification_issues_a_new_token():
     email = _unique_email("resendnew")
-    client.post("/signup", json={"email": email, "username": _unique_username("resendnew"), "password": "TestPass123"})
+    client.post("/signup", json={"email": email, "username": _unique_username("resendnew"), "password": "TestPass123!"})
     db = SessionLocal()
     try:
         user = db.query(models.User).filter(models.User.email == email).first()
@@ -379,6 +417,93 @@ def test_resend_verification_issues_a_new_token():
         db.close()
 
 
+def test_forgot_password_gives_the_same_response_for_unknown_and_known_emails():
+    """Deliberately not distinguishing the two responses (unlike
+    /resend-verification, which 404s on an unknown email) — a password
+    reset request is exactly the kind of probe that shouldn't let an
+    attacker enumerate real accounts."""
+    resp_unknown = client.post("/forgot-password", json={"email": "no-such-account@example.com"})
+    email, _ = _signup_and_login("forgotknown")
+    resp_known = client.post("/forgot-password", json={"email": email})
+
+    assert resp_unknown.status_code == 200
+    assert resp_known.status_code == 200
+    assert resp_unknown.json()["detail"] == resp_known.json()["detail"]
+
+
+def test_forgot_password_issues_a_reset_token_only_for_a_real_account(monkeypatch):
+    sent = {}
+    monkeypatch.setattr(
+        "main._send_reset_email",
+        lambda to_email, token: sent.update(to_email=to_email, token=token),
+    )
+    email, _ = _signup_and_login("forgotissue")
+
+    client.post("/forgot-password", json={"email": "no-such-account@example.com"})
+    assert sent == {}
+
+    resp = client.post("/forgot-password", json={"email": email})
+    assert resp.status_code == 200
+    assert sent["to_email"] == email
+
+    db = SessionLocal()
+    try:
+        user = db.query(models.User).filter(models.User.email == email).first()
+        from main import _hash_token
+        assert user.reset_token_hash == _hash_token(sent["token"])
+    finally:
+        db.close()
+
+
+def test_reset_password_with_invalid_token_rejected():
+    resp = client.post("/reset-password", json={"token": "not-a-real-token", "new_password": "NewPass123!"})
+    assert resp.status_code == 400
+
+
+def test_reset_password_rejects_a_too_short_new_password(monkeypatch):
+    sent = {}
+    monkeypatch.setattr("main._send_reset_email", lambda to_email, token: sent.update(token=token))
+    email, _ = _signup_and_login("resettooshort")
+    client.post("/forgot-password", json={"email": email})
+
+    resp = client.post("/reset-password", json={"token": sent["token"], "new_password": "short"})
+    assert resp.status_code == 400
+
+
+def test_reset_password_flow_lets_the_user_log_in_with_the_new_password(monkeypatch):
+    sent = {}
+    monkeypatch.setattr("main._send_reset_email", lambda to_email, token: sent.update(token=token))
+    email, _ = _signup_and_login("resetflow", password="OldPass123!")
+
+    resp = client.post("/forgot-password", json={"email": email})
+    assert resp.status_code == 200
+
+    resp = client.post("/reset-password", json={"token": sent["token"], "new_password": "NewPass456!"})
+    assert resp.status_code == 200
+
+    resp = client.post("/login", data={"username": email, "password": "OldPass123!"})
+    assert resp.status_code == 401
+
+    resp = client.post("/login", data={"username": email, "password": "NewPass456!"})
+    assert resp.status_code == 200
+
+
+def test_reset_password_token_is_single_use_unlike_verify_email(monkeypatch):
+    """Deliberately the opposite of /verify-email's idempotency — a reset
+    token grants an actual account takeover if replayed, so the second hit
+    on the same token must fail even though it succeeded once already."""
+    sent = {}
+    monkeypatch.setattr("main._send_reset_email", lambda to_email, token: sent.update(token=token))
+    email, _ = _signup_and_login("resetsingleuse")
+    client.post("/forgot-password", json={"email": email})
+
+    resp1 = client.post("/reset-password", json={"token": sent["token"], "new_password": "FirstNew123!"})
+    resp2 = client.post("/reset-password", json={"token": sent["token"], "new_password": "SecondNew123!"})
+
+    assert resp1.status_code == 200
+    assert resp2.status_code == 400
+
+
 def test_change_password_requires_auth():
     resp = client.post("/me/change-password", json={"current_password": "x", "new_password": "newpass123"})
     assert resp.status_code == 401
@@ -395,34 +520,47 @@ def test_change_password_rejects_wrong_current_password():
 
 
 def test_change_password_rejects_too_short_new_password():
-    _, headers = _signup_and_login("pwshort", password="TestPass123")
+    _, headers = _signup_and_login("pwshort", password="TestPass123!")
     resp = client.post(
         "/me/change-password", headers=headers,
-        json={"current_password": "TestPass123", "new_password": "short"},
+        json={"current_password": "TestPass123!", "new_password": "short"},
     )
     assert resp.status_code == 400
     assert "8 characters" in resp.json()["detail"]
 
 
 def test_change_password_rejects_same_password():
-    _, headers = _signup_and_login("pwsame", password="TestPass123")
+    _, headers = _signup_and_login("pwsame", password="TestPass123!")
     resp = client.post(
         "/me/change-password", headers=headers,
-        json={"current_password": "TestPass123", "new_password": "TestPass123"},
+        json={"current_password": "TestPass123!", "new_password": "TestPass123!"},
     )
     assert resp.status_code == 400
     assert "different" in resp.json()["detail"].lower()
 
 
-def test_change_password_succeeds_and_new_password_logs_in_not_old():
-    email, headers = _signup_and_login("pwok", password="OldPass123")
+def test_change_password_accepts_a_new_password_weaker_than_signup_requires():
+    """/me/change-password deliberately keeps its original length-only check
+    (not the fuller signup/reset-password strength rule) — this pins that
+    as intentional rather than an oversight, so it doesn't get "fixed" into
+    matching by accident later."""
+    _, headers = _signup_and_login("pwweak", password="TestPass123!")
     resp = client.post(
         "/me/change-password", headers=headers,
-        json={"current_password": "OldPass123", "new_password": "NewPass456"},
+        json={"current_password": "TestPass123!", "new_password": "nouppercase1"},
     )
     assert resp.status_code == 200, resp.text
 
-    old_login = client.post("/login", data={"username": email, "password": "OldPass123"})
+
+def test_change_password_succeeds_and_new_password_logs_in_not_old():
+    email, headers = _signup_and_login("pwok", password="OldPass123!")
+    resp = client.post(
+        "/me/change-password", headers=headers,
+        json={"current_password": "OldPass123!", "new_password": "NewPass456"},
+    )
+    assert resp.status_code == 200, resp.text
+
+    old_login = client.post("/login", data={"username": email, "password": "OldPass123!"})
     assert old_login.status_code == 401
 
     new_login = client.post("/login", data={"username": email, "password": "NewPass456"})

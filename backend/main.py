@@ -5,7 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import Response
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
-import hashlib, json, os, secrets, shutil, time, torch, torch.nn as nn
+import hashlib, json, os, re, secrets, shutil, time, torch, torch.nn as nn
 from datetime import datetime, timedelta
 from urllib import request as urllib_request, error as urllib_error
 from torchvision import transforms, models as tv_models
@@ -120,6 +120,18 @@ if "users" in _inspector.get_table_names():
     if "verification_token_expires" not in existing_user_cols:
         with engine.connect() as conn:
             conn.execute(text("ALTER TABLE users ADD COLUMN verification_token_expires TIMESTAMP"))
+            conn.commit()
+    if "reset_token_hash" not in existing_user_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE users ADD COLUMN reset_token_hash VARCHAR"))
+            conn.commit()
+    if "reset_token_expires" not in existing_user_cols:
+        with engine.connect() as conn:
+            # TIMESTAMP, not DATETIME — the latter isn't a valid Postgres
+            # type and previously took production down on a live migration
+            # for this exact column pattern (see verification_token_expires
+            # above / the username-and-email-verification incident).
+            conn.execute(text("ALTER TABLE users ADD COLUMN reset_token_expires TIMESTAMP"))
             conn.commit()
 
 app = FastAPI()
@@ -972,12 +984,63 @@ def _send_verification_email(to_email: str, token: str):
     except urllib_error.URLError as e:
         print(f"WARNING: failed to send verification email to {to_email}: {e}")
 
+RESET_TOKEN_TTL_HOURS = 1
+
+def _send_reset_email(to_email: str, token: str):
+    """Same Brevo/urllib integration as _send_verification_email, own
+    subject/body and a shorter TTL — a password-reset link grants account
+    takeover if intercepted, so it shouldn't stay valid as long as a
+    signup-verification link does."""
+    reset_url = f"{FRONTEND_URL.rstrip('/')}/reset-password?token={token}"
+    if not BREVO_API_KEY or not BREVO_FROM_EMAIL:
+        print(f"DEV MODE: BREVO_API_KEY/BREVO_FROM_EMAIL not set — password reset link for {to_email}: {reset_url}")
+        return
+    body = json.dumps({
+        "sender": {"email": BREVO_FROM_EMAIL, "name": "DeepGuard"},
+        "to": [{"email": to_email}],
+        "subject": "Reset your DeepGuard password",
+        "htmlContent": (
+            f"<p>We received a request to reset your DeepGuard password. Click the link below to choose a new one:</p>"
+            f"<p><a href=\"{reset_url}\">{reset_url}</a></p>"
+            f"<p>This link expires in {RESET_TOKEN_TTL_HOURS} hour(s). If you didn't request this, you can safely ignore this email.</p>"
+        ),
+    }).encode()
+    req = urllib_request.Request(
+        "https://api.brevo.com/v3/smtp/email", data=body, method="POST",
+        headers={"api-key": BREVO_API_KEY, "Content-Type": "application/json"},
+    )
+    try:
+        with urllib_request.urlopen(req, timeout=10) as resp:
+            resp.read()
+    except urllib_error.URLError as e:
+        print(f"WARNING: failed to send password reset email to {to_email}: {e}")
+
 def _issue_verification_token(user: models.User, db: Session):
     token = secrets.token_urlsafe(32)
     user.verification_token_hash = _hash_token(token)
     user.verification_token_expires = datetime.utcnow() + timedelta(hours=VERIFICATION_TOKEN_TTL_HOURS)
     db.commit()
     _send_verification_email(user.email, token)
+
+MIN_PASSWORD_LENGTH = 8
+
+def _validate_password_strength(password: str):
+    """Shared by /signup and /reset-password — kept out of /me/change-password
+    deliberately, matching that endpoint's existing (weaker, length-only)
+    check, since strengthening it wasn't asked for and would silently
+    change behavior for an unrelated flow. Mirrored in the frontend's
+    utils/passwordRules.js for live feedback; this is the actual enforced
+    rule, the frontend copy is only a UX hint."""
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
+    if not re.search(r'[A-Z]', password):
+        raise HTTPException(status_code=400, detail="Password must contain at least one uppercase letter.")
+    if not re.search(r'[a-z]', password):
+        raise HTTPException(status_code=400, detail="Password must contain at least one lowercase letter.")
+    if not re.search(r'[0-9]', password):
+        raise HTTPException(status_code=400, detail="Password must contain at least one number.")
+    if not re.search(r'[^A-Za-z0-9]', password):
+        raise HTTPException(status_code=400, detail="Password must contain at least one special character.")
 
 @app.post("/signup", response_model=schemas.UserOut)
 def signup(user: schemas.UserCreate, db: Session = Depends(get_db)):
@@ -987,6 +1050,7 @@ def signup(user: schemas.UserCreate, db: Session = Depends(get_db)):
     existing_username = db.query(models.User).filter(models.User.username == user.username).first()
     if existing_username:
         raise HTTPException(status_code=400, detail="Username already taken")
+    _validate_password_strength(user.password)
     new_user = models.User(
         email=user.email, username=user.username,
         hashed_password=auth.hash_password(user.password), is_verified=False,
@@ -1038,7 +1102,37 @@ def resend_verification(payload: schemas.ResendVerificationRequest, db: Session 
     _issue_verification_token(user, db)
     return {"detail": "Verification email sent. Check your inbox."}
 
-MIN_PASSWORD_LENGTH = 8
+@app.post("/forgot-password")
+def forgot_password(payload: schemas.ForgotPasswordRequest, db: Session = Depends(get_db)):
+    """Deliberately always returns the same generic message regardless of
+    whether the email is registered — unlike /resend-verification (which
+    404s on an unknown email), a password-reset request is exactly the
+    kind of probe that shouldn't be able to enumerate real accounts."""
+    user = db.query(models.User).filter(models.User.email == payload.email).first()
+    if user:
+        token = secrets.token_urlsafe(32)
+        user.reset_token_hash = _hash_token(token)
+        user.reset_token_expires = datetime.utcnow() + timedelta(hours=RESET_TOKEN_TTL_HOURS)
+        db.commit()
+        _send_reset_email(user.email, token)
+    return {"detail": "If an account exists for that email, a password reset link has been sent."}
+
+@app.post("/reset-password")
+def reset_password(payload: schemas.ResetPasswordRequest, db: Session = Depends(get_db)):
+    _validate_password_strength(payload.new_password)
+    token_hash = _hash_token(payload.token)
+    user = db.query(models.User).filter(models.User.reset_token_hash == token_hash).first()
+    if not user or not user.reset_token_expires or user.reset_token_expires < datetime.utcnow():
+        raise HTTPException(status_code=400, detail="This password reset link is invalid or has expired.")
+    user.hashed_password = auth.hash_password(payload.new_password)
+    # Burn the token immediately on success — unlike /verify-email (kept
+    # deliberately idempotent since re-verifying just re-confirms a
+    # boolean), a reset token grants an actual account takeover if reused,
+    # so it must not survive being hit a second time.
+    user.reset_token_hash = None
+    user.reset_token_expires = None
+    db.commit()
+    return {"detail": "Password reset successfully. You can now log in with your new password."}
 
 @app.post("/me/change-password")
 def change_password(payload: schemas.ChangePasswordRequest, db: Session = Depends(get_db),

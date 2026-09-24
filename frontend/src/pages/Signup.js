@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { signup, resendVerification, getErrorMessage } from '../api';
+import PasswordChecklist from '../components/PasswordChecklist';
+import { isPasswordStrong } from '../utils/passwordRules';
 
 function Signup() {
   const [email, setEmail] = useState('');
@@ -79,7 +81,8 @@ function Signup() {
             required
           />
           <input type="password" placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} required />
-          <button type="submit">Sign Up</button>
+          <PasswordChecklist password={password} />
+          <button type="submit" disabled={!isPasswordStrong(password)}>Sign Up</button>
         </form>
         <p className="switch-link">Already have an account? <Link to="/login">Log in</Link></p>
       </motion.div>
