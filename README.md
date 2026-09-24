@@ -108,7 +108,7 @@ CI runs both automatically on every push — see `.github/workflows/ci.yml`. Not
 
 Three separate free services, connected rather than bundled onto one box:
 
-- **Frontend** — Vercel, auto-deploys on every push to `main` (no manual step, ever, after the initial connect)
+- **Frontend** — Vercel, auto-deploys on every push to `main` (no manual step, ever, after the initial connect). Vercel's Hobby plan blocks deploys whose commit author isn't a collaborator on the project, so this repo pins a **local** git identity (`git config --local user.email umarkhan655020@gmail.com`) that must not drift back to a machine-global one — a `pre-commit` hook enforces this automatically once enabled via `git config core.hooksPath .githooks` (one-time, per clone).
 - **Database + file storage** — Supabase (Postgres + Storage), lives independently of the backend so app redeploys never risk the data — `DATABASE_URL` in `backend/.env` points at it (see `backend/.env.example`; defaults to local SQLite if unset, for local dev)
 - **Backend** — an Oracle Cloud "Always Free" VM, running the FastAPI app directly in a venv via systemd (not Docker — see `Dockerfile` at the repo root, kept as a valid alternative for e.g. Google Cloud Run, but the VM path is simpler to auto-restart and matches exactly how this app has always been run in dev)
 

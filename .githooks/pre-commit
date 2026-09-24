@@ -1,0 +1,18 @@
+#!/bin/sh
+# Guards against this repo's commit-author identity silently reverting to the
+# machine-global one. Vercel's Hobby plan blocks every deploy whose commit
+# author isn't a collaborator on the Vercel project (Umar-khan6) — see the
+# deepguard-repo-and-account-quirks / deepguard-username-and-email-verification
+# memory files for the incident this is guarding against.
+
+required_email="umarkhan655020@gmail.com"
+current_email="$(git config user.email)"
+
+if [ "$current_email" != "$required_email" ]; then
+    echo "pre-commit: git user.email is '$current_email', expected '$required_email'." >&2
+    echo "Committing with the wrong identity will silently block the Vercel deploy." >&2
+    echo "Fix:" >&2
+    echo "  git config --local user.name \"Umar Khan\"" >&2
+    echo "  git config --local user.email \"$required_email\"" >&2
+    exit 1
+fi
