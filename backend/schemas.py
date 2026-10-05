@@ -59,6 +59,17 @@ class UploadOut(BaseModel):
 class ConfirmVerdictRequest(BaseModel):
     verdict: str
 
+class DuplicateCheckRequest(BaseModel):
+    file_hash: str
+    media_type: str
+    detection_type: Optional[str] = None
+
+class DuplicateCheckResponse(BaseModel):
+    is_duplicate: bool
+    existing_upload_id: Optional[int] = None
+    existing_verdict: Optional[str] = None
+    existing_uploaded_at: Optional[datetime] = None
+
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str

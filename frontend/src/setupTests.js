@@ -26,3 +26,33 @@ if (typeof global.IntersectionObserver === 'undefined') {
 // when called (Framer Motion's layout measurement touches it) — replace it
 // with a real no-op instead.
 window.scrollTo = () => {};
+
+// jsdom's Blob/File implementation (this project's jsdom 16.7.0) has no
+// arrayBuffer() method at all, which useDuplicateCheck needs to hash an
+// uploaded file client-side before the active duplicate-file check — a
+// real browser (and Node's own File/Blob) has had it for years. Polyfill
+// via jsdom's own FileReader, which does exist, so tests exercise the
+// same hash-then-check code path a real browser takes instead of silently
+// hitting the "hashing failed, skip the check" fallback.
+if (typeof Blob !== 'undefined' && typeof Blob.prototype.arrayBuffer !== 'function') {
+  Blob.prototype.arrayBuffer = function () {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsArrayBuffer(this);
+    });
+  };
+}
+
+// jsdom doesn't define window.crypto.subtle at all (confirmed empirically,
+// not assumed — jest-environment-jsdom's "window" doesn't inherit Node's
+// own global crypto the way a real browser or Node script would). Wire it
+// to Node's real webcrypto implementation rather than a fake stub, so
+// useDuplicateCheck's hashing produces genuine SHA-256 digests in tests
+// too, not just in production.
+if (!window.crypto) window.crypto = {};
+if (!window.crypto.subtle) {
+  // eslint-disable-next-line global-require
+  window.crypto.subtle = require('crypto').webcrypto.subtle;
+}

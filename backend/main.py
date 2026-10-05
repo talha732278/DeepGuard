@@ -1156,6 +1156,40 @@ def change_password(payload: schemas.ChangePasswordRequest, db: Session = Depend
     db.commit()
     return {"detail": "Password updated successfully."}
 
+@app.post("/check-duplicate", response_model=schemas.DuplicateCheckResponse)
+def check_duplicate(payload: schemas.DuplicateCheckRequest, db: Session = Depends(get_db),
+                     current_user: models.User = Depends(auth.get_current_user)):
+    """The active, upload-time half of duplicate-file detection — the
+    historical version in /me/stats just flags hash collisions already in
+    the DB after the fact; this one lets the frontend ask *before* paying
+    for real model inference, which is the actually-expensive part on this
+    CPU-only setup. The client hashes the file locally (Web Crypto, same
+    raw-byte SHA-256 as sha256_of_file below) and sends just the hash, not
+    the file, so this check costs nothing beyond one indexed-ish query.
+    Scoped per-user (someone else uploading the same stock photo isn't a
+    duplicate from this user's perspective) and per detection_type (the
+    same video checked for deepfake vs. ai_generated are legitimately two
+    different analyses, not a redundant repeat)."""
+    existing = (
+        db.query(models.Upload)
+        .filter(
+            models.Upload.user_id == current_user.id,
+            models.Upload.file_hash == payload.file_hash,
+            models.Upload.media_type == payload.media_type,
+            models.Upload.detection_type == payload.detection_type,
+        )
+        .order_by(models.Upload.uploaded_at.desc())
+        .first()
+    )
+    if existing is None:
+        return schemas.DuplicateCheckResponse(is_duplicate=False)
+    return schemas.DuplicateCheckResponse(
+        is_duplicate=True,
+        existing_upload_id=existing.id,
+        existing_verdict=existing.verdict,
+        existing_uploaded_at=existing.uploaded_at,
+    )
+
 @app.post("/analyze/image", response_model=schemas.UploadOut)
 def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(get_db),
                             current_user: models.User = Depends(auth.get_current_user)):

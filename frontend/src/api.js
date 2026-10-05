@@ -63,6 +63,13 @@ export const getErrorMessage = (err, fallback = 'Something went wrong. Please tr
   return fallback;
 };
 
+export const checkDuplicate = (fileHash, mediaType, detectionType) =>
+  axios.post(
+    `${API_URL}/check-duplicate`,
+    { file_hash: fileHash, media_type: mediaType, detection_type: detectionType },
+    authHeader()
+  );
+
 export const getMyUploads = () => axios.get(`${API_URL}/my-uploads`, authHeader());
 
 export const getMyStats = () => axios.get(`${API_URL}/me/stats`, authHeader());

@@ -872,6 +872,85 @@ def test_my_uploads_includes_filename_derived_from_file_path():
     assert resp.json()[0]["filename"] == "fake_10.jpg"
 
 
+# ---------- active duplicate-file check (the "upload-time interrupt" Tier B item) ----------
+
+def test_check_duplicate_requires_auth():
+    resp = client.post("/check-duplicate", json={"file_hash": "abc", "media_type": "image"})
+    assert resp.status_code == 401
+
+
+def test_check_duplicate_is_false_for_a_hash_never_seen():
+    _, headers = _signup_and_login("dupnew")
+    resp = client.post(
+        "/check-duplicate", headers=headers,
+        json={"file_hash": "never-seen-before", "media_type": "image", "detection_type": "ai_generated"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["is_duplicate"] is False
+    assert data["existing_upload_id"] is None
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_check_duplicate_is_true_after_a_real_analysis():
+    _, headers = _signup_and_login("duphit")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=headers, files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    upload = analyze_resp.json()
+
+    resp = client.post(
+        "/check-duplicate", headers=headers,
+        json={"file_hash": upload["file_hash"], "media_type": "image", "detection_type": "ai_generated"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["is_duplicate"] is True
+    assert data["existing_upload_id"] == upload["id"]
+    assert data["existing_verdict"] == upload["verdict"]
+    assert data["existing_uploaded_at"] is not None
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_check_duplicate_is_scoped_per_user():
+    """The same file hash existing under a different user's account is not
+    a duplicate from this user's point of view — someone else re-uploading
+    a common stock photo shouldn't warn you about your own uploads."""
+    _, headers_a = _signup_and_login("dupuserA")
+    _, headers_b = _signup_and_login("dupuserB")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=headers_a, files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    file_hash = analyze_resp.json()["file_hash"]
+
+    resp_b = client.post(
+        "/check-duplicate", headers=headers_b,
+        json={"file_hash": file_hash, "media_type": "image", "detection_type": "ai_generated"},
+    )
+    assert resp_b.json()["is_duplicate"] is False
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_check_duplicate_is_scoped_per_detection_type():
+    """Checking the same file under a different detection_type (e.g. the
+    same video for deepfake vs. ai_generated) is a legitimately different
+    analysis, not a wasteful repeat — must not be flagged as a duplicate."""
+    _, headers = _signup_and_login("dupdettype")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=headers, files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    file_hash = analyze_resp.json()["file_hash"]
+
+    resp = client.post(
+        "/check-duplicate", headers=headers,
+        json={"file_hash": file_hash, "media_type": "image", "detection_type": "something_else"},
+    )
+    assert resp.json()["is_duplicate"] is False
+
+
 # ---------- profile stats (Tier A dashboard card) ----------
 
 def _fake_upload(**kwargs):

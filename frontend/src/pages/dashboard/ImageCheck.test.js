@@ -1,11 +1,12 @@
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import ImageCheck from './ImageCheck';
-import { analyzeImage, getMyUploads, getMyStats, downloadReport, confirmVerdict } from '../../api';
+import { analyzeImage, checkDuplicate, getMyUploads, getMyStats, downloadReport, confirmVerdict } from '../../api';
 import { renderWithProviders, emptyStats, makeFile } from '../../test-utils/renderWithProviders';
 
 jest.mock('../../api', () => ({
   analyzeImage: jest.fn(),
   analyzeVideo: jest.fn(),
+  checkDuplicate: jest.fn(),
   getMyUploads: jest.fn(),
   getMyStats: jest.fn(),
   downloadReport: jest.fn(),
@@ -16,10 +17,12 @@ jest.mock('../../api', () => ({
 
 beforeEach(() => {
   analyzeImage.mockReset();
+  checkDuplicate.mockReset();
   getMyUploads.mockReset();
   getMyStats.mockReset();
   downloadReport.mockReset();
   confirmVerdict.mockReset();
+  checkDuplicate.mockResolvedValue({ data: { is_duplicate: false } });
   getMyUploads.mockResolvedValue({ data: [] });
   getMyStats.mockResolvedValue({ data: emptyStats });
   window.URL.createObjectURL = jest.fn(() => 'blob:mock-url');
@@ -235,4 +238,70 @@ test('a successful scan displays the real SHA-256 evidence hash', async () => {
 
   await screen.findByText('FAKE', { selector: '.verdict-badge' });
   expect(screen.getByText('a'.repeat(64))).toBeInTheDocument();
+});
+
+test('a duplicate file shows an interrupt prompt instead of analyzing immediately', async () => {
+  checkDuplicate.mockResolvedValueOnce({
+    data: { is_duplicate: true, existing_verdict: 'FAKE', existing_uploaded_at: '2026-09-01T12:00:00' },
+  });
+
+  renderImageCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  expect(await screen.findByText(/already analyzed this exact file/i)).toBeInTheDocument();
+  expect(screen.getByText(/verdict was FAKE/i)).toBeInTheDocument();
+  expect(analyzeImage).not.toHaveBeenCalled();
+});
+
+test('Cancel on a duplicate prompt backs out without analyzing', async () => {
+  checkDuplicate.mockResolvedValueOnce({ data: { is_duplicate: true, existing_verdict: 'REAL' } });
+
+  renderImageCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+  await screen.findByText(/already analyzed this exact file/i);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+  await waitFor(() => expect(screen.queryByText(/already analyzed this exact file/i)).not.toBeInTheDocument());
+  expect(analyzeImage).not.toHaveBeenCalled();
+});
+
+test('Analyze Anyway on a duplicate prompt proceeds with the real analysis', async () => {
+  checkDuplicate.mockResolvedValueOnce({ data: { is_duplicate: true, existing_verdict: 'REAL' } });
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 21, media_type: 'image', detection_type: 'ai_generated', verdict: 'FAKE', confidence: 97.5,
+      class_scores: { fake: 97.5, real: 2.5 }, heatmap_path: 'uploads/heatmap_test.jpg', explanation: 'Test explanation.',
+    },
+  });
+
+  renderImageCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+  await screen.findByText(/already analyzed this exact file/i);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Analyze Anyway' }));
+
+  expect(await screen.findByText('FAKE', { selector: '.verdict-badge' })).toBeInTheDocument();
+  expect(analyzeImage).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(screen.queryByText(/already analyzed this exact file/i)).not.toBeInTheDocument());
+});
+
+test('selecting a new file clears a pending duplicate prompt from a previous selection', async () => {
+  checkDuplicate.mockResolvedValueOnce({ data: { is_duplicate: true, existing_verdict: 'REAL' } });
+
+  renderImageCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+  await screen.findByText(/already analyzed this exact file/i);
+
+  fireEvent.change(input, { target: { files: [makeFile('other.jpg', 'image/jpeg')] } });
+
+  await waitFor(() => expect(screen.queryByText(/already analyzed this exact file/i)).not.toBeInTheDocument());
 });

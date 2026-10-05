@@ -1,11 +1,12 @@
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import VideoCheck from './VideoCheck';
-import { analyzeVideo, getMyUploads, getMyStats } from '../../api';
+import { analyzeVideo, checkDuplicate, getMyUploads, getMyStats } from '../../api';
 import { renderWithProviders, emptyStats, makeFile } from '../../test-utils/renderWithProviders';
 
 jest.mock('../../api', () => ({
   analyzeImage: jest.fn(),
   analyzeVideo: jest.fn(),
+  checkDuplicate: jest.fn(),
   getMyUploads: jest.fn(),
   getMyStats: jest.fn(),
   downloadReport: jest.fn(),
@@ -16,8 +17,10 @@ jest.mock('../../api', () => ({
 
 beforeEach(() => {
   analyzeVideo.mockReset();
+  checkDuplicate.mockReset();
   getMyUploads.mockReset();
   getMyStats.mockReset();
+  checkDuplicate.mockResolvedValue({ data: { is_duplicate: false } });
   getMyUploads.mockResolvedValue({ data: [] });
   getMyStats.mockResolvedValue({ data: emptyStats });
 });
@@ -149,4 +152,54 @@ test('a video scan with no readable technical metadata shows the honest video-sp
 
   await screen.findByText('REAL', { selector: '.verdict-badge' });
   expect(screen.getByText(/no technical metadata could be read/i)).toBeInTheDocument();
+});
+
+test('video analysis checks for a duplicate scoped to the selected detection_type', async () => {
+  checkDuplicate.mockResolvedValueOnce({ data: { is_duplicate: false } });
+
+  renderVideoCheck();
+  fireEvent.click(screen.getByText('AI-Generated Video'));
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await waitFor(() =>
+    expect(checkDuplicate).toHaveBeenCalledWith(expect.any(String), 'video', 'ai_generated')
+  );
+});
+
+test('a duplicate video shows the interrupt prompt, and switching detection type clears it', async () => {
+  checkDuplicate.mockResolvedValueOnce({ data: { is_duplicate: true, existing_verdict: 'DEEPFAKE' } });
+
+  renderVideoCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  expect(await screen.findByText(/already analyzed this exact file/i)).toBeInTheDocument();
+  expect(analyzeVideo).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByText('AI-Generated Video'));
+  await waitFor(() => expect(screen.queryByText(/already analyzed this exact file/i)).not.toBeInTheDocument());
+});
+
+test('Analyze Anyway on a duplicate video prompt proceeds with the real analysis', async () => {
+  checkDuplicate.mockResolvedValueOnce({ data: { is_duplicate: true, existing_verdict: 'DEEPFAKE' } });
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 22, media_type: 'video', detection_type: 'deepfake', verdict: 'DEEPFAKE', confidence: 91.2,
+      class_scores: { deepfake: 91.2, faceswap: 5.0, real: 3.8 }, heatmap_path: 'uploads/heatmap_test.jpg', explanation: 'Test explanation.',
+    },
+  });
+
+  renderVideoCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+  await screen.findByText(/already analyzed this exact file/i);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Analyze Anyway' }));
+
+  expect(await screen.findByText('DEEPFAKE', { selector: '.verdict-badge' })).toBeInTheDocument();
+  expect(analyzeVideo).toHaveBeenCalledTimes(1);
 });
