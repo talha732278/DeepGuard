@@ -7,6 +7,7 @@ import VerifyEmail from './pages/VerifyEmail';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 import Transparency from './pages/Transparency';
+import Verify from './pages/Verify';
 import DashboardShell from './components/DashboardShell';
 import Overview from './pages/dashboard/Overview';
 import ImageCheck from './pages/dashboard/ImageCheck';
@@ -32,6 +33,7 @@ function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/transparency" element={<Transparency />} />
+        <Route path="/verify/:caseId" element={<Verify />} />
         <Route
           path="/dashboard"
           element={isLoggedIn ? <DashboardShell onLogout={() => setIsLoggedIn(false)} /> : <Navigate to="/login" />}

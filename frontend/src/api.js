@@ -76,6 +76,10 @@ export const getMyStats = () => axios.get(`${API_URL}/me/stats`, authHeader());
 
 export const getModelTransparency = () => axios.get(`${API_URL}/model-transparency`);
 
+// No authHeader() — this is the one endpoint a logged-out stranger who
+// scanned a QR code on a printed/forwarded report needs to reach.
+export const verifyReport = (caseId) => axios.get(`${API_URL}/verify/${caseId}`);
+
 export const downloadReport = (uploadId) =>
   axios.get(`${API_URL}/my-uploads/${uploadId}/report`, {
     ...authHeader(),

@@ -22,7 +22,7 @@ from pytorch_grad_cam.utils.image import show_cam_on_image
 
 import models, schemas, auth
 from database import engine, get_db, Base
-from report import generate_report_pdf
+from report import generate_report_pdf, _case_id_for, _upload_id_from_case_id
 
 Base.metadata.create_all(bind=engine)
 
@@ -1360,6 +1360,30 @@ def get_model_transparency():
         raise HTTPException(status_code=503, detail="Model transparency data is not available on this server.")
     with open(path) as f:
         return json.load(f)
+
+@app.get("/verify/{case_id}", response_model=schemas.PublicVerificationOut)
+def verify_report(case_id: str, db: Session = Depends(get_db)):
+    """Public (no auth) — what a QR code printed on a downloaded report
+    (report.py's generate_report_pdf) links to. Lets anyone who received a
+    printed or forwarded report confirm it matches a real DeepGuard
+    analysis, without trusting the copy itself. Deliberately returns only
+    schemas.PublicVerificationOut's lean field set, not the full upload —
+    see that schema's docstring for what's excluded and why."""
+    upload_id = _upload_id_from_case_id(case_id.strip().upper())
+    record = db.query(models.Upload).filter(models.Upload.id == upload_id).first() if upload_id else None
+    if record is None:
+        raise HTTPException(status_code=404, detail="No report found for this case ID.")
+    return schemas.PublicVerificationOut(
+        case_id=_case_id_for(record.id),
+        media_type=record.media_type,
+        detection_type=record.detection_type,
+        verdict=record.verdict,
+        confidence=record.confidence,
+        uploaded_at=record.uploaded_at,
+        file_hash=record.file_hash,
+        review_status=record.review_status,
+        model_version=(record.analysis_meta or {}).get("model_version"),
+    )
 
 @app.post("/feedback/{upload_id}")
 def submit_feedback(upload_id: int, feedback: str, db: Session = Depends(get_db),

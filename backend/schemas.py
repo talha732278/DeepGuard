@@ -70,6 +70,25 @@ class DuplicateCheckResponse(BaseModel):
     existing_verdict: Optional[str] = None
     existing_uploaded_at: Optional[datetime] = None
 
+class PublicVerificationOut(BaseModel):
+    """Deliberately lean — this is what an unauthenticated stranger who
+    scanned a QR code on a printed/forwarded report sees. Confirms a real
+    DeepGuard analysis exists and restates its verdict/hash, but excludes
+    anything that identifies the uploader (no user_id/email/username) or
+    could be sensitive about the content itself (no file_metadata, which
+    may carry GPS coordinates the uploader never intended to republish
+    publicly) — the full report stays behind login, same as it always has.
+    """
+    case_id: str
+    media_type: str
+    detection_type: Optional[str] = None
+    verdict: str
+    confidence: float
+    uploaded_at: datetime
+    file_hash: Optional[str] = None
+    review_status: Optional[str] = None
+    model_version: Optional[str] = None
+
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str

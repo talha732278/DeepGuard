@@ -40,7 +40,8 @@ python-multipart==0.0.32
 python-dotenv==1.2.3
 
 # Real-data features: PDF reports, video container metadata, C2PA
-# provenance
+# provenance, QR verification codes
 reportlab==5.0.1
 hachoir==3.4.0
 c2pa-python==0.37.10
+qrcode==8.2

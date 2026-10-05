@@ -8,12 +8,53 @@ import io
 import os
 import textwrap
 
+import qrcode
 from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas as pdfcanvas
 from PIL import Image
+
+# Read fresh from the environment rather than imported from main — main.py
+# already imports several pure functions FROM this module (the timeline
+# helpers), so this module must not import main.py back or that becomes a
+# circular import. Same default/pattern as main.py's own FRONTEND_URL.
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+
+CASE_ID_PREFIX = "DG-"
+
+def _case_id_for(upload_id):
+    """A short, stable public identifier for an upload — just its real
+    primary key, reformatted. Deliberately not a separate random/UUID
+    column: the int id is already unique, stable, and never reused, so
+    adding a second identifier would just be one more thing to keep in
+    sync for no real benefit."""
+    return f"{CASE_ID_PREFIX}{upload_id:05d}"
+
+def _upload_id_from_case_id(case_id):
+    """Parses a 'DG-00123'-style case ID back to its int upload id, or
+    None if it isn't even validly formatted — the caller still has to
+    check whether an upload with that id actually exists."""
+    if not case_id or not case_id.startswith(CASE_ID_PREFIX):
+        return None
+    digits = case_id[len(CASE_ID_PREFIX):]
+    if not digits.isdigit():
+        return None
+    return int(digits)
+
+def _verify_url_for(case_id):
+    return f"{FRONTEND_URL.rstrip('/')}/verify/{case_id}"
+
+def _qr_image_reader(data):
+    """Builds a QR code in memory (no temp file) and wraps it for
+    reportlab's drawImage, same as how the heatmap image is drawn below —
+    ImageReader accepts a file-like object just as happily as a path."""
+    img = qrcode.make(data)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+    return ImageReader(buf)
 
 INK = HexColor("#1a1a1a")
 DIM = HexColor("#555555")
@@ -116,6 +157,9 @@ def generate_report_pdf(upload) -> bytes:
     y = height - margin
 
     # --- Header ---
+    case_id = _case_id_for(upload.id)
+    verify_url = _verify_url_for(case_id)
+
     c.setFont("Courier-Bold", 20)
     c.setFillColor(INK)
     c.drawString(margin, y, "DEEPGUARD")
@@ -128,6 +172,20 @@ def generate_report_pdf(upload) -> bytes:
     c.line(margin, y, width - margin, y)
     y -= 10 * mm
 
+    # --- QR verification (top-right) — scanning it lands on a public,
+    # no-login page re-stating this exact verdict/case ID/hash, so a
+    # printed or forwarded copy of this PDF can be checked against the
+    # original without trusting the copy itself. ---
+    qr_size = 24 * mm
+    qr_top = y + 6 * mm
+    c.drawImage(
+        _qr_image_reader(verify_url), width - margin - qr_size, qr_top - qr_size,
+        width=qr_size, height=qr_size,
+    )
+    c.setFont("Courier", 6.5)
+    c.setFillColor(DIM)
+    c.drawCentredString(width - margin - qr_size / 2, qr_top - qr_size - 4 * mm, "SCAN TO VERIFY")
+
     # --- Metadata ---
     c.setFont("Courier", 9)
     c.setFillColor(DIM)
@@ -136,7 +194,7 @@ def generate_report_pdf(upload) -> bytes:
     y -= 5 * mm
     c.drawString(margin, y, f"ANALYZED: {upload.uploaded_at.strftime('%Y-%m-%d %H:%M UTC')}")
     y -= 5 * mm
-    c.drawString(margin, y, f"REPORT ID: #{upload.id}")
+    c.drawString(margin, y, f"CASE ID: {case_id}")
     y -= 5 * mm
     if upload.file_hash:
         c.drawString(margin, y, f"SHA-256: {upload.file_hash}")

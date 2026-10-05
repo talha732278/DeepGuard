@@ -24,7 +24,10 @@ from main import (
     extract_frames_from_video, face_detector, _has_face, _face_count, compute_user_stats,
     _model_version, estimate_jpeg_quality, assess_image_compression, assess_video_compression,
 )
-from report import _timeline_label, _format_timestamp, _build_timeline_segments, _format_timeline_summary
+from report import (
+    _timeline_label, _format_timestamp, _build_timeline_segments, _format_timeline_summary,
+    _case_id_for, _upload_id_from_case_id,
+)
 
 client = TestClient(app)
 
@@ -1309,6 +1312,56 @@ def test_download_report_returns_a_real_pdf():
     assert resp.headers["content-type"] == "application/pdf"
     assert resp.content.startswith(b"%PDF")
     assert len(resp.content) > 1000  # not an empty/broken PDF
+
+
+# ---------- public report verification (QR code on the PDF) ----------
+
+def test_case_id_round_trips_and_rejects_bad_input():
+    assert _case_id_for(42) == "DG-00042"
+    assert _upload_id_from_case_id("DG-00042") == 42
+    assert _upload_id_from_case_id("DG-1") == 1  # not zero-padded is still valid digits
+    assert _upload_id_from_case_id("not-a-case-id") is None
+    assert _upload_id_from_case_id("DG-abc") is None
+    assert _upload_id_from_case_id("") is None
+    assert _upload_id_from_case_id(None) is None
+
+
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_verify_report_works_with_no_auth_at_all():
+    """The whole point of the QR code — whoever scans it isn't logged in
+    and never will be, so this must work with zero Authorization header."""
+    _, headers = _signup_and_login("verifypub")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        analyze_resp = client.post(
+            "/analyze/image", headers=headers, files={"file": ("fake_10.jpg", f, "image/jpeg")},
+        )
+    upload = analyze_resp.json()
+
+    resp = client.get(f"/verify/{_case_id_for(upload['id'])}")  # no headers at all
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["case_id"] == _case_id_for(upload["id"])
+    assert data["verdict"] == upload["verdict"]
+    assert data["confidence"] == upload["confidence"]
+    assert data["file_hash"] == upload["file_hash"]
+    assert data["media_type"] == "image"
+    assert data["detection_type"] == "ai_generated"
+    assert data["model_version"] == upload["analysis_meta"]["model_version"]
+    # must NOT leak anything identifying the uploader or private file paths
+    assert set(data.keys()) == {
+        "case_id", "media_type", "detection_type", "verdict", "confidence",
+        "uploaded_at", "file_hash", "review_status", "model_version",
+    }
+
+
+def test_verify_report_404s_for_a_nonexistent_case_id():
+    resp = client.get("/verify/DG-99999")
+    assert resp.status_code == 404
+
+
+def test_verify_report_404s_for_a_malformed_case_id_rather_than_crashing():
+    resp = client.get("/verify/not-a-real-case-id")
+    assert resp.status_code == 404
 
 
 @pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
