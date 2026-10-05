@@ -28,7 +28,7 @@ echo "==> Restarting the backend service"
 sudo systemctl restart deepguard-backend
 
 echo "==> Waiting for it to come back up"
-for i in $(seq 1 15); do
+for i in $(seq 1 30); do
     if curl -sf http://localhost:8000/docs > /dev/null; then
         echo "==> Deploy successful — backend responding"
         exit 0
@@ -36,7 +36,7 @@ for i in $(seq 1 15); do
     sleep 2
 done
 
-echo "==> FAILED: backend did not come back up within 30s after restart"
+echo "==> FAILED: backend did not come back up within 60s after restart"
 echo "==> Recent logs:"
 sudo journalctl -u deepguard-backend -n 40 --no-pager
 exit 1
