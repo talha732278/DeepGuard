@@ -453,7 +453,13 @@ a { color: inherit; text-decoration: none; }
 .app-shell-content {
   flex: 1;
   padding: 30px 28px 100px;
-  max-width: 1000px;
+  /* Unlike .wrap (1160px, used for prose on the public pages), this holds
+     tables/stat-grids/cards — there's no reading-width reason to cap it
+     tightly, and doing so just left a large dead zone on wide monitors.
+     1600px is a generous ceiling so a single-column table still doesn't
+     stretch absurdly on an ultra-wide display, while normal widescreen
+     monitors get the full remaining width. */
+  max-width: 1600px;
   width: 100%;
 }
 
