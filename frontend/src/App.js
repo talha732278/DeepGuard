@@ -12,6 +12,7 @@ import DashboardShell from './components/DashboardShell';
 import Overview from './pages/dashboard/Overview';
 import ImageCheck from './pages/dashboard/ImageCheck';
 import VideoCheck from './pages/dashboard/VideoCheck';
+import AudioCheck from './pages/dashboard/AudioCheck';
 import History from './pages/dashboard/History';
 
 function App() {
@@ -41,6 +42,7 @@ function App() {
           <Route index element={<Overview />} />
           <Route path="image" element={<ImageCheck />} />
           <Route path="video" element={<VideoCheck />} />
+          <Route path="audio" element={<AudioCheck />} />
           <Route path="history" element={<History />} />
         </Route>
         <Route path="*" element={<Navigate to="/" />} />

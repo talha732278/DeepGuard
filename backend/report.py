@@ -67,16 +67,17 @@ VERDICT_COLORS = {
     "DEEPFAKE": HexColor("#b3261e"),
     "FACESWAP": HexColor("#b3261e"),
     "AI-GENERATED": HexColor("#a06a00"),
+    "SPOOF": HexColor("#b3261e"),
     "UNCERTAIN": HexColor("#666666"),
 }
 
 
 def _class_score_color(key):
-    if key == "real":
+    if key in ("real", "bonafide"):
         return HexColor("#1a7a4c")
     if key == "ai_generated":
         return HexColor("#a06a00")
-    return HexColor("#b3261e")  # fake, deepfake, faceswap
+    return HexColor("#b3261e")  # fake, deepfake, faceswap, spoof
 
 
 METADATA_LABELS = {
@@ -100,6 +101,8 @@ METADATA_LABELS = {
 def _detection_label(media_type, detection_type):
     if media_type == "image":
         return "AI-Generated Image Check"
+    if media_type == "audio":
+        return "Voice Spoof Check"
     if detection_type == "ai_generated":
         return "AI-Generated Video Check"
     return "Deepfake / Face-Swap Check"
@@ -207,10 +210,11 @@ def generate_report_pdf(upload) -> bytes:
     c.setFillColor(verdict_color)
     c.drawString(margin, y, upload.verdict)
     y -= 8 * mm
-    c.setFont("Courier", 11)
-    c.setFillColor(INK)
-    c.drawString(margin, y, f"Confidence: {upload.confidence:.1f}%")
-    y -= 6 * mm
+    if upload.confidence is not None:
+        c.setFont("Courier", 11)
+        c.setFillColor(INK)
+        c.drawString(margin, y, f"Confidence: {upload.confidence:.1f}%")
+        y -= 6 * mm
 
     if upload.review_status == "confirmed" and upload.original_verdict:
         c.setFont("Courier-Oblique", 8)
@@ -310,6 +314,36 @@ def generate_report_pdf(upload) -> bytes:
         c.drawString(margin, y, "videos today don't carry one; adoption is still early.")
         y -= 4.5 * mm
     y -= 6 * mm
+
+    # --- Audio track analysis (video only — secondary voice-spoof signal
+    # from the video's extracted audio track, same model as a standalone
+    # audio upload) ---
+    if upload.audio_analysis:
+        a = upload.audio_analysis
+        c.setFont("Courier-Bold", 9)
+        c.setFillColor(INK)
+        c.drawString(margin, y, "AUDIO TRACK ANALYSIS")
+        y -= 7 * mm
+        c.setFont("Courier", 9)
+        c.setFillColor(VERDICT_COLORS.get(a["verdict"], INK))
+        if a["confidence"] is not None:
+            c.drawString(margin, y, f"{a['verdict']} ({a['confidence']:.1f}% confidence)")
+        else:
+            c.drawString(margin, y, f"{a['verdict']} — {a.get('quality_issue') or 'not usable for a reliable analysis'}")
+        y -= 6 * mm
+        bar_width = width - 2 * margin
+        for key, pct in sorted((a.get("class_scores") or {}).items(), key=lambda kv: -kv[1]):
+            c.setFont("Courier", 9)
+            c.setFillColor(INK)
+            c.drawString(margin, y, key.upper())
+            c.drawRightString(width - margin, y, f"{pct:.1f}%")
+            y -= 3.5 * mm
+            c.setFillColor(TRACK)
+            c.rect(margin, y - 3 * mm, bar_width, 3 * mm, fill=1, stroke=0)
+            c.setFillColor(_class_score_color(key))
+            c.rect(margin, y - 3 * mm, bar_width * min(pct, 100) / 100, 3 * mm, fill=1, stroke=0)
+            y -= 8 * mm
+        y -= 4 * mm
 
     # --- Explanation ---
     if upload.explanation:

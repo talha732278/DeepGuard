@@ -14,6 +14,7 @@ video_frames_synthetic_clean/
 video_frames_v2_clean/
 video_frames_v2_clean_faces/
 test_extract_output/
+audio_datasets/
 
 # Extracted feature caches (regenerable via extract_video_features.py)
 video_features_train.pt
@@ -27,6 +28,7 @@ checkpoints_video_v2_faces/
 checkpoints_video_v2_temporal/
 checkpoints_landmark_gru/
 checkpoints_landmark_raw_gru/
+checkpoints_audio/
 
 # Ensemble-experiment feature caches (regenerable — see MODEL_CARD.md's
 # "Ensemble/multi-signal detection — explored, not adopted" section)

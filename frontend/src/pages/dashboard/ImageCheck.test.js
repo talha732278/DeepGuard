@@ -114,11 +114,11 @@ test('clicking Download Report fetches the PDF and triggers a real download for 
   expect(window.URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
 });
 
-test('a low-confidence scan renders as UNCERTAIN rather than a forced verdict', async () => {
+test('a quality-gated scan renders as UNCERTAIN with no confidence or breakdown shown', async () => {
   analyzeImage.mockResolvedValueOnce({
     data: {
-      id: 4, media_type: 'image', detection_type: 'ai_generated', verdict: 'UNCERTAIN', confidence: 54.0,
-      class_scores: { fake: 54.0, real: 46.0 }, heatmap_path: 'uploads/heatmap_test.jpg', explanation: 'Inconclusive test explanation.',
+      id: 4, media_type: 'image', detection_type: 'ai_generated', verdict: 'UNCERTAIN', confidence: null,
+      class_scores: null, heatmap_path: null, explanation: "This file was flagged UNCERTAIN because it's too blurry to analyze reliably.",
     },
   });
 
@@ -129,20 +129,22 @@ test('a low-confidence scan renders as UNCERTAIN rather than a forced verdict', 
 
   const badge = await screen.findByText('UNCERTAIN', { selector: '.verdict-badge' });
   expect(badge).toHaveClass('uncertain');
+  expect(screen.queryByText(/Confidence/i)).not.toBeInTheDocument();
+  expect(screen.queryByAltText('Detection heatmap')).not.toBeInTheDocument();
 });
 
 test('an UNCERTAIN scan shows a "which is it, really?" prompt, and picking an option updates the result', async () => {
   analyzeImage.mockResolvedValueOnce({
     data: {
-      id: 13, media_type: 'image', detection_type: 'ai_generated', verdict: 'UNCERTAIN', confidence: 54.0,
-      class_scores: { fake: 54.0, real: 46.0 }, heatmap_path: 'uploads/heatmap_test.jpg', explanation: 'Inconclusive.',
+      id: 13, media_type: 'image', detection_type: 'ai_generated', verdict: 'UNCERTAIN', confidence: null,
+      class_scores: null, heatmap_path: null, explanation: 'Inconclusive.',
       review_status: 'needs_confirmation',
     },
   });
   confirmVerdict.mockResolvedValueOnce({
     data: {
-      id: 13, media_type: 'image', detection_type: 'ai_generated', verdict: 'REAL', confidence: 54.0,
-      class_scores: { fake: 54.0, real: 46.0 }, heatmap_path: 'uploads/heatmap_test.jpg', explanation: 'Inconclusive.',
+      id: 13, media_type: 'image', detection_type: 'ai_generated', verdict: 'REAL', confidence: null,
+      class_scores: null, heatmap_path: null, explanation: 'Inconclusive.',
       review_status: 'confirmed', original_verdict: 'UNCERTAIN',
     },
   });

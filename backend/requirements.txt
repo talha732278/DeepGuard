@@ -45,3 +45,12 @@ reportlab==5.0.1
 hachoir==3.4.0
 c2pa-python==0.37.10
 qrcode==8.2
+
+# Audio/voice-spoof detection: mel-spectrogram feature extraction
+# (torchaudio/soundfile) and extracting a video's audio track for the
+# secondary signal on Video Check. moviepy's imageio-ffmpeg dependency
+# bundles its own ffmpeg binary, so this needs no system ffmpeg install.
+torchaudio==2.11.0
+soundfile==0.14.0
+moviepy==2.2.1
+imageio-ffmpeg==0.6.0

@@ -38,7 +38,7 @@ class UploadOut(BaseModel):
     media_type: str
     detection_type: Optional[str] = None
     verdict: str
-    confidence: float
+    confidence: Optional[float] = None
     class_scores: Optional[Dict[str, float]] = None
     heatmap_path: Optional[str] = None
     explanation: Optional[str] = None
@@ -48,6 +48,7 @@ class UploadOut(BaseModel):
     file_metadata: Optional[Dict] = None
     provenance: Optional[Dict] = None
     analysis_meta: Optional[Dict] = None
+    audio_analysis: Optional[Dict] = None
     uploaded_at: datetime
     user_feedback: Optional[str] = None
     review_status: Optional[str] = None
@@ -83,7 +84,7 @@ class PublicVerificationOut(BaseModel):
     media_type: str
     detection_type: Optional[str] = None
     verdict: str
-    confidence: float
+    confidence: Optional[float] = None
     uploaded_at: datetime
     file_hash: Optional[str] = None
     review_status: Optional[str] = None

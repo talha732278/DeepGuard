@@ -73,7 +73,9 @@ function Verify() {
           >
             <div className="verify-check-label">{detectionLabel(data)}</div>
             <div className={`verdict-badge ${badgeClass(data.verdict)}`}>{data.verdict}</div>
-            <div className="confidence-text">Confidence {data.confidence.toFixed(1)}%</div>
+            {data.confidence != null && (
+              <div className="confidence-text">Confidence {data.confidence.toFixed(1)}%</div>
+            )}
 
             <div className="verify-meta">
               <div>

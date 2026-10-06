@@ -16,6 +16,9 @@ from hachoir.parser import createParser
 from hachoir.metadata import extractMetadata
 import c2pa
 import numpy as np
+import soundfile as sf
+import torchaudio
+from moviepy import VideoFileClip
 from pytorch_grad_cam import GradCAM
 from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
 from pytorch_grad_cam.utils.image import show_cam_on_image
@@ -79,6 +82,10 @@ if "uploads" in _inspector.get_table_names():
     if "analysis_meta" not in existing_cols:
         with engine.connect() as conn:
             conn.execute(text("ALTER TABLE uploads ADD COLUMN analysis_meta JSON"))
+            conn.commit()
+    if "audio_analysis" not in existing_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE uploads ADD COLUMN audio_analysis JSON"))
             conn.commit()
 
 if "users" in _inspector.get_table_names():
@@ -231,6 +238,172 @@ if os.path.exists(_temporal_gru_path):
 else:
     print(f"WARNING: checkpoint not found at {_temporal_gru_path} — deepfake/faceswap detection will be unavailable.")
     temporal_gru = None
+
+# --- Audio / voice-spoof detection ---
+# Trained on ASVspoof2019 LA (TTS + voice-conversion spoofs); class index
+# 0=spoof, 1=bonafide, matching train_audio_model.py exactly.
+class AudioSpoofCNN(nn.Module):
+    def __init__(self, num_classes=2):
+        super().__init__()
+        self.features = nn.Sequential(
+            nn.Conv2d(1, 16, 3, padding=1), nn.BatchNorm2d(16), nn.ReLU(), nn.MaxPool2d(2),
+            nn.Conv2d(16, 32, 3, padding=1), nn.BatchNorm2d(32), nn.ReLU(), nn.MaxPool2d(2),
+            nn.Conv2d(32, 64, 3, padding=1), nn.BatchNorm2d(64), nn.ReLU(), nn.MaxPool2d(2),
+            nn.Conv2d(64, 128, 3, padding=1), nn.BatchNorm2d(128), nn.ReLU(),
+            nn.AdaptiveAvgPool2d((1, 1)),
+        )
+        self.classifier = nn.Sequential(
+            nn.Flatten(),
+            nn.Linear(128, 64), nn.ReLU(), nn.Dropout(0.5),
+            nn.Linear(64, num_classes),
+        )
+
+    def forward(self, x):
+        return self.classifier(self.features(x))
+
+def load_audio_model(path):
+    if not os.path.exists(path):
+        print(f"WARNING: checkpoint not found at {path} — audio/voice-spoof detection will be unavailable.")
+        return None
+    model = AudioSpoofCNN(num_classes=2)
+    model.load_state_dict(torch.load(path, map_location=device))
+    model.to(device)
+    model.eval()
+    return model
+
+AUDIO_MODEL_PATH = "../checkpoints_audio/best_model.pth"
+AUDIO_NORM_PATH = "../checkpoints_audio/normalization.json"
+audio_model = load_audio_model(AUDIO_MODEL_PATH)
+AUDIO_MODEL_VERSION = _model_version(AUDIO_MODEL_PATH)
+
+# Train-set mean/std for z-score normalization — not recomputable from a
+# single clip, must match what the model was trained on exactly. See
+# compute_audio_normalization.py at the repo root.
+if os.path.exists(AUDIO_NORM_PATH):
+    with open(AUDIO_NORM_PATH) as f:
+        _audio_norm = json.load(f)
+    AUDIO_NORM_MEAN, AUDIO_NORM_STD = _audio_norm["mean"], _audio_norm["std"]
+else:
+    print(f"WARNING: normalization stats not found at {AUDIO_NORM_PATH} — audio/voice-spoof detection will be unavailable.")
+    AUDIO_NORM_MEAN, AUDIO_NORM_STD = None, None
+
+AUDIO_SAMPLE_RATE = 16000
+AUDIO_FIXED_LEN = int(AUDIO_SAMPLE_RATE * 4.0)  # 4.0s, matching training
+audio_mel_transform = torchaudio.transforms.MelSpectrogram(
+    sample_rate=AUDIO_SAMPLE_RATE, n_fft=512, win_length=400, hop_length=160, n_mels=80
+)
+
+def extract_audio_features(path):
+    """Mirrors extract_audio_features.py's per-sample preprocessing exactly:
+    load -> resample -> fixed-length pad/center-crop -> log-mel -> z-score
+    normalize with the training set's mean/std. Raises on an unreadable
+    file so callers can turn that into a 400."""
+    audio, sr = sf.read(path, dtype="float32")
+    if audio.ndim > 1:
+        audio = audio.mean(axis=1)  # downmix stereo — training data was mono
+    waveform = torch.from_numpy(audio).unsqueeze(0)
+    if sr != AUDIO_SAMPLE_RATE:
+        waveform = torchaudio.functional.resample(waveform, sr, AUDIO_SAMPLE_RATE)
+
+    n = waveform.shape[1]
+    if n < AUDIO_FIXED_LEN:
+        waveform = torch.nn.functional.pad(waveform, (0, AUDIO_FIXED_LEN - n))
+    elif n > AUDIO_FIXED_LEN:
+        start = (n - AUDIO_FIXED_LEN) // 2
+        waveform = waveform[:, start:start + AUDIO_FIXED_LEN]
+
+    mel = audio_mel_transform(waveform)
+    log_mel = torch.log(mel + 1e-9)
+    x = (log_mel - AUDIO_NORM_MEAN) / AUDIO_NORM_STD
+    return x.unsqueeze(0)  # [1, 1, 80, 401]
+
+# Audio equivalent of assess_image_quality's "too blank" check — a clip
+# with no real signal has nothing for the model to classify. Calibrated
+# against 100 real ASVspoof2019 LA training clips (bonafide + spoof,
+# seeded sample): measured RMS min 0.0543, p1 0.0572, p5 0.0733, median
+# 0.1236. 0.01 sits with a >5x safety margin below the real minimum
+# measured, same "wide margin below every real sample checked" approach
+# as BLUR_VARIANCE_THRESHOLD/FLAT_STD_THRESHOLD above. Computed on the
+# raw uploaded file before any zero-padding (that only happens later,
+# in-memory, inside extract_audio_features) — a short-but-real clip's
+# own content never gets diluted by padding, so duration alone never
+# trips this.
+AUDIO_RMS_SILENCE_THRESHOLD = 0.01
+
+def assess_audio_quality(path):
+    """Returns a short, honest reason this audio can't be analyzed
+    reliably (effectively silent/too quiet), or None if it's fine."""
+    audio, sr = sf.read(path, dtype="float32")
+    if audio.ndim > 1:
+        audio = audio.mean(axis=1)
+    rms = float(np.sqrt(np.mean(audio ** 2))) if audio.size else 0.0
+    if rms < AUDIO_RMS_SILENCE_THRESHOLD:
+        return "too quiet to analyze reliably"
+    return None
+
+def predict_audio(model, path):
+    """Simple 0.5 softmax cutoff, same mechanism as the image model's
+    REAL/FAKE call — NOT yet confidence-calibrated. Known caveat (see
+    MODEL_CARD.md): eval-set precision at this cutoff is skewed on unseen
+    attack types even though ROC-AUC is strong; calibration is deliberately
+    deferred to a follow-up session, not attempted here."""
+    quality_issue = assess_audio_quality(path)
+    if quality_issue:
+        # Skip the mel-spectrogram + model forward pass entirely — no
+        # real/fake-leaning number or breakdown alongside a clip the model
+        # never got a usable look at.
+        return "UNCERTAIN", None, None, quality_issue
+    x = extract_audio_features(path).to(device)
+    with torch.no_grad():
+        probs = torch.softmax(model(x), dim=1)[0]
+    spoof_score, bonafide_score = probs[0].item(), probs[1].item()
+    verdict = "REAL" if bonafide_score > 0.5 else "SPOOF"
+    confidence = (bonafide_score if verdict == "REAL" else spoof_score) * 100
+    class_scores = {"bonafide": round(bonafide_score * 100, 2), "spoof": round(spoof_score * 100, 2)}
+    return verdict, confidence, class_scores, None
+
+def build_audio_explanation(verdict, quality_issue=None):
+    if verdict == "UNCERTAIN":
+        reason = quality_issue or "not usable for a reliable analysis"
+        return (f"This file was flagged UNCERTAIN because it's {reason} — not because the "
+                f"model's prediction was close. Try a clearer recording for a reliable verdict.")
+    if verdict == "SPOOF":
+        return ("The model's decision was based on this clip's mel-spectrogram "
+                "(its time-frequency energy pattern) and found characteristics "
+                "typically associated with synthetic text-to-speech or "
+                "voice-conversion audio, rather than natural human speech.")
+    return ("The model's decision was based on this clip's mel-spectrogram "
+            "(its time-frequency energy pattern) and found it consistent with "
+            "natural human speech, with no strong synthetic-voice characteristics.")
+
+def extract_video_audio_analysis(video_path):
+    """Secondary signal for Video Check: extracts the video's audio track
+    (via moviepy/imageio-ffmpeg's bundled ffmpeg -- no system ffmpeg binary
+    needed, confirmed absent from PATH on this machine) and runs it through
+    the same voice-spoof model. Returns None rather than raising for any
+    failure case (no audio track, unreadable audio, model unavailable) --
+    this is an addition to the video verdict, never a reason to fail it."""
+    if audio_model is None or AUDIO_NORM_MEAN is None:
+        return None
+    tmp_wav = video_path + ".audio.wav"
+    clip = None
+    try:
+        clip = VideoFileClip(video_path)
+        if clip.audio is None:
+            return None
+        clip.audio.write_audiofile(tmp_wav, fps=AUDIO_SAMPLE_RATE, logger=None)
+        verdict, confidence, class_scores, quality_issue = predict_audio(audio_model, tmp_wav)
+        return {
+            "verdict": verdict, "confidence": confidence, "class_scores": class_scores,
+            "quality_issue": quality_issue,
+        }
+    except Exception:
+        return None
+    finally:
+        if clip is not None:
+            clip.close()  # release the ffmpeg subprocess/file handle before removing the temp file (Windows file-lock)
+        if os.path.exists(tmp_wav):
+            os.remove(tmp_wav)
 
 # Face presence gate for the deepfake/face-swap check specifically — that
 # model was trained exclusively on FaceForensics (human face-swap videos),
@@ -445,6 +618,8 @@ def verdict_options_for(media_type, detection_type):
     considering."""
     if media_type == "image":
         return ["REAL", "FAKE"]
+    if media_type == "audio":
+        return ["REAL", "SPOOF"]
     if detection_type == "deepfake":
         return ["REAL", "DEEPFAKE", "FACESWAP"]
     return ["REAL", "AI-GENERATED"]
@@ -544,6 +719,14 @@ def generate_heatmap(model, pil_image, predicted_class_index, save_path):
     }
 
 def build_explanation(verdict, heatmap_info, quality_issue=None):
+    if verdict == "UNCERTAIN":
+        reason = quality_issue or "not usable for a reliable analysis"
+        return (f"This file was flagged UNCERTAIN because it's {reason} — not because the "
+                f"model's prediction was close. Try a clearer, higher-resolution upload for "
+                f"a reliable verdict.")
+
+    # heatmap_info is only ever None in the UNCERTAIN branch above (quality-
+    # gated calls skip Grad-CAM entirely), so it's always real here.
     region = heatmap_info["focus_region"]
     intensity = heatmap_info["focus_intensity"]
 
@@ -555,11 +738,6 @@ def build_explanation(verdict, heatmap_info, quality_issue=None):
         "lower-right": "the lower-right area of the frame",
     }
 
-    if verdict == "UNCERTAIN":
-        reason = quality_issue or "not usable for a reliable analysis"
-        return (f"This file was flagged UNCERTAIN because it's {reason} — not because the "
-                f"model's prediction was close. Try a clearer, higher-resolution upload for "
-                f"a reliable verdict.")
     if verdict in ("FAKE", "DEEPFAKE", "FACESWAP", "AI-GENERATED"):
         strength = "strong" if intensity > 0.4 else "moderate" if intensity > 0.2 else "subtle"
         return (f"The model's decision was most influenced by {region_map[region]}, "
@@ -576,9 +754,13 @@ def predict_image(model, pil_image):
         probs = torch.softmax(model(tensor), dim=1)[0]
     fake_score = probs[0].item()
     raw_verdict = "FAKE" if fake_score > 0.5 else "REAL"
-    confidence = (fake_score if raw_verdict == "FAKE" else (1 - fake_score)) * 100
     quality_issue = assess_image_quality(pil_image)
     verdict = "UNCERTAIN" if quality_issue else raw_verdict
+    if quality_issue:
+        # The input couldn't be meaningfully analyzed — don't ship a
+        # real/fake-leaning number or breakdown alongside that admission.
+        return verdict, None, None, raw_verdict, quality_issue
+    confidence = (fake_score if raw_verdict == "FAKE" else (1 - fake_score)) * 100
     class_scores = {"fake": round(fake_score * 100, 2), "real": round((1 - fake_score) * 100, 2)}
     return verdict, confidence, class_scores, raw_verdict, quality_issue
 
@@ -848,6 +1030,30 @@ def analyze_deepfake(frames, filename):
 
     worst_idx = manip_scores[manip_verdict].index(max(manip_scores[manip_verdict]))
     worst_frame = frames[worst_idx][0]
+    # Same frame any heatmap would be generated from, so the face count
+    # shown to the user always matches "the frame you're looking at" by
+    # default — not a second, separately-chosen frame, and not an extra
+    # detector pass on top of the one assess_video_quality already ran for
+    # the presence gate above. Kept even when quality-gated: it's a factual
+    # detection count that supports a "no face visible" reason, not a
+    # real/fake-leaning number.
+    face_count = _face_count(worst_frame) if face_detector is not None else None
+
+    if quality_issue:
+        # The input couldn't be meaningfully analyzed — don't spend up to
+        # 10 Grad-CAM generations on frames nobody will see a breakdown
+        # for, and don't ship a real/fake-leaning number or breakdown
+        # alongside the "we couldn't tell" admission.
+        explanation = build_explanation(final_verdict, None, quality_issue)
+        return {
+            "verdict": final_verdict,
+            "confidence": None,
+            "heatmap_path": None,
+            "explanation": explanation,
+            "class_scores": None,
+            "timeline": None,
+            "face_count": face_count,
+        }
 
     # A heatmap for EVERY sampled frame, not just the worst one — lets a
     # user click any timestamp in the frame-level timeline and see what
@@ -870,12 +1076,6 @@ def analyze_deepfake(frames, filename):
         entry["heatmap_path"] = path
 
     explanation = build_explanation(final_verdict, heatmap_info, quality_issue)
-    # Same frame the main heatmap is generated from, so the face count
-    # shown to the user always matches "the frame you're looking at" by
-    # default — not a second, separately-chosen frame, and not an extra
-    # detector pass on top of the one assess_video_quality already ran for
-    # the presence gate above.
-    face_count = _face_count(worst_frame) if face_detector is not None else None
 
     return {
         "verdict": final_verdict,
@@ -907,7 +1107,20 @@ def analyze_ai_generated_video(frames, filename):
     class_index = 0  # "fake"/synthetic class index in this 2-class model
 
     worst_idx = synth_scores.index(max(synth_scores))
-    worst_frame = frames[worst_idx][0]
+
+    if quality_issue:
+        # See the matching branch in analyze_deepfake: skip the Grad-CAM
+        # cost entirely and don't ship a real/fake-leaning number or
+        # breakdown alongside the "we couldn't tell" admission.
+        explanation = build_explanation(final_verdict, None, quality_issue)
+        return {
+            "verdict": final_verdict,
+            "confidence": None,
+            "heatmap_path": None,
+            "explanation": explanation,
+            "class_scores": None,
+            "timeline": None,
+        }
 
     # Per-frame heatmaps for the interactive timeline — see the matching
     # comment in analyze_deepfake for the real storage/compute cost this
@@ -1216,10 +1429,14 @@ def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(g
 
     verdict, confidence, class_scores, raw_verdict, quality_issue = predict_image(image_model, pil_image)
 
-    predicted_class_index = 0 if raw_verdict == "FAKE" else 1
-    heatmap_filename = f"heatmap_{file.filename}.jpg"
-    heatmap_path = os.path.join(UPLOAD_DIR, heatmap_filename)
-    heatmap_info = generate_heatmap(image_model, pil_image, predicted_class_index, heatmap_path)
+    if quality_issue:
+        heatmap_path = None
+        heatmap_info = None
+    else:
+        predicted_class_index = 0 if raw_verdict == "FAKE" else 1
+        heatmap_filename = f"heatmap_{file.filename}.jpg"
+        heatmap_path = os.path.join(UPLOAD_DIR, heatmap_filename)
+        heatmap_info = generate_heatmap(image_model, pil_image, predicted_class_index, heatmap_path)
     explanation = build_explanation(verdict, heatmap_info, quality_issue)
     file_hash = sha256_of_file(file_path)
     file_metadata = extract_image_metadata(file_path)
@@ -1290,6 +1507,7 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
         video_metadata = {**(video_metadata or {}), **creation_metadata}
     provenance = extract_c2pa_provenance(file_path)
     review_status = compute_review_status(results["verdict"])
+    audio_analysis = extract_video_audio_analysis(file_path)
     analysis_meta = {
         "model_version": MANIPULATION_MODEL_VERSION if detection_type == "deepfake" else SYNTHETIC_MODEL_VERSION,
         "duration_seconds": round(time.monotonic() - started_at, 2),
@@ -1306,7 +1524,47 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
         heatmap_path=results["heatmap_path"], explanation=results["explanation"],
         file_hash=file_hash, timeline=results.get("timeline"), review_status=review_status,
         file_metadata=video_metadata, provenance=provenance, analysis_meta=analysis_meta,
+        audio_analysis=audio_analysis,
     )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return record
+
+@app.post("/analyze/audio", response_model=schemas.UploadOut)
+def analyze_audio_endpoint(file: UploadFile = File(...), db: Session = Depends(get_db),
+                            current_user: models.User = Depends(auth.get_current_user)):
+    started_at = time.monotonic()
+    file_path = os.path.join(UPLOAD_DIR, file.filename)
+    with open(file_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+
+    if audio_model is None or AUDIO_NORM_MEAN is None:
+        raise HTTPException(status_code=503, detail="The audio/voice-spoof detection model is not available on this server.")
+
+    try:
+        extract_audio_features(file_path)
+    except Exception:
+        os.remove(file_path)
+        raise HTTPException(
+            status_code=400,
+            detail="This doesn't look like a valid audio file. Please upload a WAV, FLAC, MP3, M4A, or OGG file.",
+        )
+
+    verdict, confidence, class_scores, quality_issue = predict_audio(audio_model, file_path)
+    explanation = build_audio_explanation(verdict, quality_issue)
+    file_hash = sha256_of_file(file_path)
+    review_status = compute_review_status(verdict)
+    analysis_meta = {
+        "model_version": AUDIO_MODEL_VERSION,
+        "duration_seconds": round(time.monotonic() - started_at, 2),
+        "file_size_bytes": os.path.getsize(file_path),
+    }
+
+    record = models.Upload(user_id=current_user.id, file_path=file_path, media_type="audio",
+                            detection_type=None, verdict=verdict, confidence=confidence,
+                            class_scores=class_scores, explanation=explanation, file_hash=file_hash,
+                            review_status=review_status, analysis_meta=analysis_meta)
     db.add(record)
     db.commit()
     db.refresh(record)

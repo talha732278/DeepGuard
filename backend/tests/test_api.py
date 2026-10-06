@@ -12,7 +12,9 @@ import subprocess
 from datetime import datetime
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+import soundfile as sf
 from fastapi.testclient import TestClient
 from PIL import Image, ImageFilter
 
@@ -23,6 +25,8 @@ from main import (
     extract_video_metadata, extract_video_creation_metadata, extract_c2pa_provenance,
     extract_frames_from_video, face_detector, _has_face, _face_count, compute_user_stats,
     _model_version, estimate_jpeg_quality, assess_image_compression, assess_video_compression,
+    audio_model, AUDIO_NORM_MEAN, AUDIO_SAMPLE_RATE, extract_video_audio_analysis,
+    assess_audio_quality,
 )
 from report import (
     _timeline_label, _format_timestamp, _build_timeline_segments, _format_timeline_summary,
@@ -47,6 +51,21 @@ AI_GENERATED_VIDEO = os.path.join(
 )
 IMAGE_CHECKPOINT = os.path.join(PROJECT_ROOT, "checkpoints", "best_model.pth")
 needs_face_detector = pytest.mark.skipif(face_detector is None, reason="face detector model not present on this machine")
+needs_audio_model = pytest.mark.skipif(
+    audio_model is None or AUDIO_NORM_MEAN is None,
+    reason="audio checkpoint/normalization stats not present on this machine",
+)
+
+
+def _make_sine_wav(path, seconds=4.0, freq=220.0, sr=AUDIO_SAMPLE_RATE):
+    """A real, readable audio file with no dataset dependency — just
+    enough for the endpoint's plumbing (shape of the response, DB
+    round-trip) to be exercised; not a claim about what a real human
+    voice vs. a spoofed one would score."""
+    t = np.linspace(0, seconds, int(sr * seconds), endpoint=False)
+    tone = (0.2 * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+    sf.write(str(path), tone, sr)
+    return str(path)
 
 
 def _make_image_with_exif(path):
@@ -659,6 +678,28 @@ def test_analyze_image_rejects_non_image_file():
     assert "valid image" in resp.json()["detail"].lower()
 
 
+@pytest.mark.skipif(not os.path.exists(IMAGE_CHECKPOINT), reason="image checkpoint not present on this machine")
+def test_analyze_image_uncertain_hides_confidence_and_breakdown(tmp_path):
+    """A genuinely unusable upload (too small) must not ship a real/fake-
+    leaning number or breakdown alongside the "we couldn't tell"
+    admission — only the verdict and the real reason."""
+    tiny_path = tmp_path / "tiny.jpg"
+    Image.new("RGB", (20, 20), color=(120, 80, 40)).save(tiny_path)
+    _, headers = _signup_and_login("imguncertain")
+    with open(tiny_path, "rb") as f:
+        resp = client.post(
+            "/analyze/image", headers=headers,
+            files={"file": ("tiny.jpg", f, "image/jpeg")},
+        )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["verdict"] == "UNCERTAIN"
+    assert data["confidence"] is None
+    assert data["class_scores"] is None
+    assert data["heatmap_path"] is None
+    assert "too small" in data["explanation"].lower()
+
+
 @pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
 def test_analyze_image_accepts_webp(tmp_path):
     """WEBP is a real, currently-accepted format (see IMAGE_EXTENSIONS in
@@ -824,6 +865,141 @@ def test_analyze_video_accepts_webm(tmp_path):
         )
     assert resp.status_code == 200, resp.text
     assert resp.json()["verdict"] in ("REAL", "DEEPFAKE", "FACESWAP", "UNCERTAIN")
+
+
+@pytest.mark.skipif(not os.path.exists(AI_GENERATED_VIDEO), reason="sample video not present on this machine")
+def test_analyze_video_uncertain_hides_confidence_and_breakdown(tmp_path):
+    """A genuinely unusable upload (blank frames) must not ship a real/
+    fake-leaning number, breakdown, timeline, or heatmap alongside the
+    "we couldn't tell" admission — only the verdict and the real reason."""
+    from moviepy import ColorClip
+
+    video_path = tmp_path / "blank.mp4"
+    clip = ColorClip(size=(64, 64), color=(0, 0, 0), duration=2)
+    clip.write_videofile(str(video_path), fps=10, logger=None)
+    clip.close()
+
+    _, headers = _signup_and_login("videouncertain")
+    with open(video_path, "rb") as f:
+        resp = client.post(
+            "/analyze/video", headers=headers,
+            files={"file": ("blank.mp4", f, "video/mp4")},
+            data={"detection_type": "ai_generated"},
+        )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["verdict"] == "UNCERTAIN"
+    assert data["confidence"] is None
+    assert data["class_scores"] is None
+    assert data["heatmap_path"] is None
+    assert data["timeline"] is None
+    assert "too blank" in data["explanation"].lower()
+
+
+# ---------- audio / voice-spoof ----------
+
+def test_analyze_audio_requires_auth():
+    resp = client.post("/analyze/audio", files={"file": ("whatever.wav", b"irrelevant bytes", "audio/wav")})
+    assert resp.status_code == 401
+
+
+@needs_audio_model
+def test_analyze_audio_real_model_inference(tmp_path):
+    fixture = _make_sine_wav(tmp_path / "tone.wav")
+    _, headers = _signup_and_login("audio")
+    with open(fixture, "rb") as f:
+        resp = client.post(
+            "/analyze/audio", headers=headers,
+            files={"file": ("tone.wav", f, "audio/wav")},
+        )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["verdict"] in ("REAL", "SPOOF")
+    assert 0 <= data["confidence"] <= 100
+    assert data["media_type"] == "audio"
+    assert data["detection_type"] is None
+    assert set(data["class_scores"].keys()) == {"bonafide", "spoof"}
+    assert abs(sum(data["class_scores"].values()) - 100) < 0.5
+    assert data["explanation"]
+    assert data["heatmap_path"] is None  # no Grad-CAM for audio
+    with open(fixture, "rb") as f:
+        expected_hash = hashlib.sha256(f.read()).hexdigest()
+    assert data["file_hash"] == expected_hash
+
+    meta = data["analysis_meta"]
+    assert meta["model_version"] is not None
+    assert meta["duration_seconds"] > 0
+    assert meta["file_size_bytes"] == os.path.getsize(fixture)
+
+
+@needs_audio_model
+def test_analyze_audio_rejects_non_audio_file():
+    _, headers = _signup_and_login("badaudio")
+    resp = client.post(
+        "/analyze/audio", headers=headers,
+        files={"file": ("not_audio.txt", b"this is definitely not audio", "text/plain")},
+    )
+    assert resp.status_code == 400
+    assert "valid audio" in resp.json()["detail"].lower()
+
+
+@needs_audio_model
+def test_analyze_audio_uncertain_hides_confidence_and_breakdown(tmp_path):
+    silent = tmp_path / "silence.wav"
+    sf.write(str(silent), np.zeros(AUDIO_SAMPLE_RATE * 2, dtype="float32"), AUDIO_SAMPLE_RATE)
+    _, headers = _signup_and_login("audiouncertain")
+    with open(silent, "rb") as f:
+        resp = client.post(
+            "/analyze/audio", headers=headers,
+            files={"file": ("silence.wav", f, "audio/wav")},
+        )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["verdict"] == "UNCERTAIN"
+    assert data["confidence"] is None
+    assert data["class_scores"] is None
+    assert "too quiet" in data["explanation"].lower()
+
+
+@needs_audio_model
+def test_video_audio_track_analysis_is_populated_when_present(tmp_path):
+    """extract_video_audio_analysis directly, rather than through
+    /analyze/video, so this doesn't also need the (unrelated) deepfake/
+    ai-generated video models loaded just to exercise the audio path."""
+    from moviepy import AudioClip, ColorClip
+
+    video_path = tmp_path / "with_audio.mp4"
+    tone = AudioClip(lambda t: 0.2 * np.sin(2 * np.pi * 220 * t), duration=2, fps=AUDIO_SAMPLE_RATE)
+    clip = ColorClip(size=(64, 64), color=(0, 0, 0), duration=2).with_audio(tone)
+    clip.write_videofile(str(video_path), fps=10, logger=None, audio_codec="aac")
+    clip.close()
+
+    result = extract_video_audio_analysis(str(video_path))
+    assert result is not None
+    assert result["verdict"] in ("REAL", "SPOOF")
+    assert set(result["class_scores"].keys()) == {"bonafide", "spoof"}
+
+
+def test_video_audio_track_analysis_is_none_when_no_audio_track():
+    assert extract_video_audio_analysis(DEEPFAKE_VIDEO if os.path.exists(DEEPFAKE_VIDEO) else __file__) is None
+
+
+@needs_audio_model
+def test_video_audio_track_analysis_hides_confidence_when_track_is_near_silent(tmp_path):
+    from moviepy import AudioClip, ColorClip
+
+    video_path = tmp_path / "silent_audio.mp4"
+    silence = AudioClip(lambda t: 0 * t, duration=2, fps=AUDIO_SAMPLE_RATE)
+    clip = ColorClip(size=(64, 64), color=(0, 0, 0), duration=2).with_audio(silence)
+    clip.write_videofile(str(video_path), fps=10, logger=None, audio_codec="aac")
+    clip.close()
+
+    result = extract_video_audio_analysis(str(video_path))
+    assert result is not None
+    assert result["verdict"] == "UNCERTAIN"
+    assert result["confidence"] is None
+    assert result["class_scores"] is None
+    assert result["quality_issue"] == "too quiet to analyze reliably"
 
 
 # ---------- history ----------
@@ -1207,6 +1383,17 @@ def test_assess_video_quality_tolerates_a_single_bad_frame():
     good_frame = _sharp_frame()
     frames = [(blank, 0.0), (good_frame, 1.0), (good_frame, 2.0)]
     assert assess_video_quality(frames) is None
+
+
+def test_assess_audio_quality_flags_near_silence(tmp_path):
+    silent = tmp_path / "silence.wav"
+    sf.write(str(silent), np.zeros(AUDIO_SAMPLE_RATE * 2, dtype="float32"), AUDIO_SAMPLE_RATE)
+    assert assess_audio_quality(str(silent)) == "too quiet to analyze reliably"
+
+
+def test_assess_audio_quality_passes_a_real_sample(tmp_path):
+    fixture = _make_sine_wav(tmp_path / "tone.wav")
+    assert assess_audio_quality(fixture) is None
 
 
 # ---------- face-presence gate (deepfake/face-swap check only) ----------

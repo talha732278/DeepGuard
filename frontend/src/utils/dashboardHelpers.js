@@ -5,6 +5,7 @@ import { API_URL } from '../api';
 
 export const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp'];
 export const VIDEO_EXTENSIONS = ['mp4', 'mov', 'avi', 'webm'];
+export const AUDIO_EXTENSIONS = ['wav', 'flac', 'mp3', 'm4a', 'ogg'];
 
 export const badgeClass = (verdict) => {
   if (!verdict) return '';
@@ -14,12 +15,14 @@ export const badgeClass = (verdict) => {
   if (v === 'faceswap') return 'faceswap';
   if (v === 'ai-generated') return 'ai-generated';
   if (v === 'fake') return 'fake';
+  if (v === 'spoof') return 'fake';
   if (v === 'uncertain') return 'uncertain';
   return '';
 };
 
 export const detectionLabel = (item) => {
   if (item.media_type === 'image') return 'AI-Generated Image Check';
+  if (item.media_type === 'audio') return 'Voice Spoof Check';
   if (item.detection_type === 'ai_generated') return 'AI-Generated Video Check';
   return 'Deepfake / Face-Swap Check';
 };
@@ -31,9 +34,9 @@ export const heatmapUrl = (path) => {
 };
 
 export const sigKind = (key) => {
-  if (key === 'real') return 'real';
+  if (key === 'real' || key === 'bonafide') return 'real';
   if (key === 'ai_generated') return 'mid';
-  return 'bad'; // deepfake, faceswap, fake
+  return 'bad'; // deepfake, faceswap, fake, spoof
 };
 
 export const sigLabel = (key) => key.replace('_', '-').toUpperCase();
@@ -46,6 +49,7 @@ export const formatFileSize = (bytes) => {
 
 export const verdictOptionsFor = (item) => {
   if (item.media_type === 'image') return ['REAL', 'FAKE'];
+  if (item.media_type === 'audio') return ['REAL', 'SPOOF'];
   if (item.detection_type === 'ai_generated') return ['REAL', 'AI-GENERATED'];
   return ['REAL', 'DEEPFAKE', 'FACESWAP'];
 };

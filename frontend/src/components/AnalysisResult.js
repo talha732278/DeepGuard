@@ -53,7 +53,9 @@ function AnalysisResult({ result, onResultChange, onError }) {
           <div>
             <div className="result-check-label">{detectionLabel(result)}</div>
             <div className={`verdict-badge ${badgeClass(result.verdict)}`}>{result.verdict}</div>
-            <div className="confidence-text">Confidence {result.confidence.toFixed(1)}%</div>
+            {result.confidence != null && (
+              <div className="confidence-text">Confidence {result.confidence.toFixed(1)}%</div>
+            )}
             {result.review_status === 'needs_confirmation' && (
               <div className="confirm-prompt">
                 <div className="confirm-prompt-label">
@@ -310,6 +312,41 @@ function AnalysisResult({ result, onResultChange, onError }) {
                       : 'Highlighted (warm-colored) regions show where the model focused most when making its decision. Click any frame above to inspect it individually.'}
                   </p>
                 </>
+              )}
+              {result.audio_analysis && (
+                <div className="audio-analysis-block">
+                  <div className="frame-timeline-label">Audio track analysis</div>
+                  <p className="metadata-empty" style={{ marginBottom: 8 }}>
+                    This video's audio track was also checked for synthetic/TTS speech —
+                    independent of the visual verdict above.
+                  </p>
+                  <div className={`verdict-badge ${badgeClass(result.audio_analysis.verdict)}`} style={{ marginBottom: 8 }}>
+                    {result.audio_analysis.verdict}
+                  </div>
+                  {result.audio_analysis.verdict === 'UNCERTAIN' ? (
+                    <p className="metadata-empty">
+                      {result.audio_analysis.quality_issue
+                        ? `This file was flagged UNCERTAIN because it's ${result.audio_analysis.quality_issue}.`
+                        : 'This audio track could not be analyzed reliably.'}
+                    </p>
+                  ) : (
+                    <div className="signal-readout">
+                      {Object.entries(result.audio_analysis.class_scores || {})
+                        .sort((a, b) => b[1] - a[1])
+                        .map(([key, pct]) => (
+                          <div className="sig-row" key={key}>
+                            <div className="sig-top">
+                              <span>{sigLabel(key)}</span>
+                              <b>{pct.toFixed(1)}%</b>
+                            </div>
+                            <div className="sig-track">
+                              <div className={`sig-fill ${sigKind(key)}`} style={{ width: `${pct}%` }} />
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}

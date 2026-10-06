@@ -40,6 +40,12 @@ class Upload(Base):
     # etc). One JSON column shared across all of these rather than four
     # separate ALTER TABLEs, matching this schema's existing convention.
     analysis_meta = Column(JSON, nullable=True)
+    # Secondary voice-spoof signal from a video's extracted audio track
+    # (None when the video has no audio track, or audio detection is
+    # unavailable) — populated only for media_type == "video". Standalone
+    # audio uploads (media_type == "audio") use verdict/confidence/
+    # class_scores directly instead, same as image/video.
+    audio_analysis = Column(JSON, nullable=True)
     uploaded_at = Column(DateTime, default=datetime.utcnow)
     user_feedback = Column(String, nullable=True)
     review_status = Column(String, default="auto_approved")

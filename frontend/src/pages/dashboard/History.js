@@ -48,7 +48,7 @@ function History() {
               <tr key={item.id}>
                 <td>{detectionLabel(item)}</td>
                 <td><span className={`badge ${badgeClass(item.verdict)}`}>{item.verdict}</span></td>
-                <td>{item.confidence.toFixed(1)}%</td>
+                <td>{item.confidence != null ? `${item.confidence.toFixed(1)}%` : '—'}</td>
                 <td>
                   {item.review_status === 'needs_confirmation' ? (
                     <div className="confirm-options-inline">

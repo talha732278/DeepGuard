@@ -35,7 +35,7 @@ test('offers real inline confirm options for a pending analysis, and shows Confi
   getMyUploads.mockResolvedValue({
     data: [
       { id: 20, media_type: 'image', detection_type: 'ai_generated', verdict: 'FAKE', confidence: 98.0, uploaded_at: '2026-01-01T00:00:00', review_status: 'auto_approved' },
-      { id: 21, media_type: 'video', detection_type: 'deepfake', verdict: 'UNCERTAIN', confidence: 55.0, uploaded_at: '2026-01-02T00:00:00', review_status: 'needs_confirmation' },
+      { id: 21, media_type: 'video', detection_type: 'deepfake', verdict: 'UNCERTAIN', confidence: null, uploaded_at: '2026-01-02T00:00:00', review_status: 'needs_confirmation' },
       { id: 22, media_type: 'image', detection_type: 'ai_generated', verdict: 'REAL', confidence: 52.0, uploaded_at: '2026-01-03T00:00:00', review_status: 'confirmed' },
     ],
   });
@@ -45,11 +45,12 @@ test('offers real inline confirm options for a pending analysis, and shows Confi
   expect(screen.getByText('Confirmed')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'DEEPFAKE' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'FACESWAP' })).toBeInTheDocument();
+  expect(screen.getByText('—')).toBeInTheDocument();
 });
 
 test('picking an inline option confirms the real verdict via the API', async () => {
   getMyUploads.mockResolvedValue({
-    data: [{ id: 21, media_type: 'video', detection_type: 'deepfake', verdict: 'UNCERTAIN', confidence: 55.0, uploaded_at: '2026-01-02T00:00:00', review_status: 'needs_confirmation' }],
+    data: [{ id: 21, media_type: 'video', detection_type: 'deepfake', verdict: 'UNCERTAIN', confidence: null, uploaded_at: '2026-01-02T00:00:00', review_status: 'needs_confirmation' }],
   });
   confirmVerdict.mockResolvedValueOnce({ data: {} });
 

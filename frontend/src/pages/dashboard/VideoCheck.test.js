@@ -65,6 +65,26 @@ test('video analysis sends the selected detection_type to the real API', async (
   expect(await screen.findByText('AI-GENERATED', { selector: '.verdict-badge' })).toBeInTheDocument();
 });
 
+test('a video whose audio track is quality-gated shows the reason, not a spoof/bonafide breakdown', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 3, media_type: 'video', detection_type: 'ai_generated', verdict: 'REAL', confidence: 90.0,
+      class_scores: { ai_generated: 10.0, real: 90.0 }, heatmap_path: 'uploads/heatmap_test.jpg', explanation: 'Test explanation.',
+      audio_analysis: { verdict: 'UNCERTAIN', confidence: null, class_scores: null, quality_issue: 'too quiet to analyze reliably' },
+    },
+  });
+
+  renderVideoCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('Audio track analysis');
+  expect(screen.getByText(/too quiet to analyze reliably/i)).toBeInTheDocument();
+  expect(screen.queryByText('BONAFIDE')).not.toBeInTheDocument();
+  expect(screen.queryByText('SPOOF')).not.toBeInTheDocument();
+});
+
 test('a video scan with a frame timeline renders one segment per sampled frame, merged into labeled ranges', async () => {
   analyzeVideo.mockResolvedValueOnce({
     data: {

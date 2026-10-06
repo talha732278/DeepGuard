@@ -17,6 +17,7 @@ No face cropping/alignment is applied to `image_model` or `synthetic_model`
 | `checkpoints_video_v2_temporal/best_model.pth` | deepfake, faceswap, real (GRU over frame sequences) | `video_features_{train,val}.pt`, extracted from `video_frames_v2_clean` via the frozen `checkpoints_video_v2` backbone | `backend/main.py` — **this is what actually decides the manipulation verdict now** | CLEAN, video-level |
 | `checkpoints_video_v2_faces` | deepfake, faceswap, real | `video_frames_v2_clean_faces` (face-cropped) | Phase 2 experiment only — **not used in production** | CLEAN (experiment, not adopted — see Phase 2 notes) |
 | `checkpoints_video_synthetic/best_model.pth` | fake, real | `video_frames_synthetic` (flat, not the leak-free split) | `backend/main.py` (`synthetic_model`) | CLEAN (re-evaluated on regenerated `video_frames_synthetic_clean`) |
+| `checkpoints_audio/best_model.pth` | spoof, bonafide | ASVspoof2019 LA (ODC-BY licensed) | `backend/main.py` (`audio_model`) — standalone Audio Check + Video Check's secondary audio-track signal | CLEAN — speaker-disjoint, unseen-attack-type eval, see "Audio / voice-spoof detection" below |
 | `archive/trained_model.pth` | unknown | unknown | not referenced by any script | **unexplained — archived 2026-09-12, still not evaluated or identified** |
 
 "CLEAN" = evaluated on a held-out set provably disjoint from training data —
@@ -27,6 +28,68 @@ train/val split was never seeded/saved, so evaluation here uses a fresh
 fixed-seed slice of the same pool — not guaranteed disjoint from what the
 model trained on, so treat the number as an optimistic upper bound rather
 than a guarantee.
+
+## Audio / voice-spoof detection (2026-10-06/07, backend+frontend wired 2026-10-07)
+
+A fourth, independent model family — human speech vs. synthetic TTS/
+voice-conversion audio — trained on
+[ASVspoof2019 LA](https://datashare.ed.ac.uk/handle/10283/3336) (the
+logical-access partition: TTS + voice-conversion spoofs, not the PA/replay
+partition), ODC-BY licensed. Uses the dataset's own official train/dev/eval
+split, which is speaker-disjoint **and** has train/dev share the same
+"known" spoofing algorithms while eval uses different "unknown" ones — the
+same seen-vs-unseen-generator framing as the DF26 evaluation above, just
+for audio.
+
+`AudioSpoofCNN` (`train_audio_model.py`, reused verbatim in
+`backend/main.py`): a small 4-conv-block CNN + adaptive pooling over
+80-mel log-spectrograms (4.0s fixed-length, 16kHz, pad/center-crop),
+class-weighted loss for the ~8.8:1 spoof:bonafide imbalance.
+
+| | Accuracy | ROC-AUC | EER |
+|---|---|---|---|
+| Dev (known attacks) | 99.96% | 0.99999977 | 0.01% |
+| **Eval (unknown attacks)** | 70.03% | **0.9775** | **5.85%** |
+
+0.9775 AUC on spoofing algorithms never seen in training is a genuinely
+good generalization result — unlike the video models' DF26 near-chance
+finding above, this is real learned signal, not memorization. EER 5.85%
+beats ASVspoof2019's own classic published baselines (LFCC-GMM/CQCC-GMM,
+~8-9% EER), though it's well above specialized SOTA (RawNet2/AASIST,
+sub-1%) — expected from a simple from-scratch CNN, not a claim of SOTA.
+
+**Known, measured, and deliberately not-yet-fixed caveat:** at the plain
+0.5 softmax cutoff used in production (`predict_audio` in
+`backend/main.py`), eval precision/recall is skewed on unseen attack
+types — spoof: precision 100%/recall 67%; bonafide: precision 26%/recall
+100% — even though the ROC-AUC above shows the underlying scores still
+rank correctly most of the time; the cutoff just doesn't transfer as
+cleanly as the dev-set numbers suggest. By explicit product decision,
+backend/frontend integration (standalone Audio Check page, plus a
+secondary audio-track signal on Video Check) shipped first with this
+simple cutoff; confidence-band calibration (2-3 bands matching the
+existing UNCERTAIN-verdict pattern used elsewhere in the product, rather
+than a single hard cutoff) is deliberately deferred to a follow-up
+session, not attempted here.
+
+Not pursued: RawNet2/AASIST or other specialized anti-spoofing
+architectures (the simple CNN was the deliberate first-pass choice);
+WaveFake or other supplementary datasets (ASVspoof2019 LA alone was
+judged sufficient for a first real result).
+
+**Quality gate added 2026-10-07**, matching the image/video `UNCERTAIN`
+pattern: `assess_audio_quality` flags a clip as `UNCERTAIN`
+("too quiet to analyze reliably") via RMS energy, calibrated against 100
+real ASVspoof2019 LA training clips (bonafide + spoof, seeded sample) —
+measured RMS min 0.0543, p1 0.0572, p5 0.0733, median 0.1236;
+`AUDIO_RMS_SILENCE_THRESHOLD = 0.01` sits with a >5x margin below the real
+minimum measured, same methodology as `BLUR_VARIANCE_THRESHOLD`. Computed
+on the raw uploaded file before any zero-padding, so a short-but-real clip
+is never penalized for duration alone. `predict_audio` checks this first
+and skips the model forward pass entirely when quiet — and, per the
+redaction policy below, returns no confidence/class_scores in that case
+either, for the standalone check and for Video Check's secondary audio
+signal alike.
 
 ## Image model split fix (2026-09-13)
 
@@ -304,6 +367,26 @@ Unit-tested in `backend/tests/test_api.py` (`test_assess_image_quality_*`,
 and pixel-stddev measurements taken from this repo's own sample image and
 FaceForensics video frames (see comments above `BLUR_VARIANCE_THRESHOLD`
 in `backend/main.py`), not arbitrary numbers.
+
+**Tightened further, 2026-10-07: an `UNCERTAIN` result no longer ships a
+real/fake-leaning number alongside it either.** Until now, a quality-gated
+`UNCERTAIN` result still returned its full `confidence`/`class_scores`
+breakdown (and, for video, a per-frame `fake_pct` timeline and Grad-CAM
+heatmap) — the explanation text correctly named the quality problem, but
+the numbers next to it still leaked the model's underlying lean, which
+defeats the point of saying "we couldn't tell." User's explicit ask: when
+`UNCERTAIN` fires for the reasons above, show only the verdict and the
+real reason — nothing else. `predict_image`/`analyze_deepfake`/
+`analyze_ai_generated_video`/`predict_audio` (see below) now return
+`confidence=None, class_scores=None` (plus `heatmap_path=None,
+timeline=None` for video) whenever `quality_issue` is set, and the video
+paths skip their whole per-frame Grad-CAM loop in that case too — a real
+compute saving on this CPU-only setup, not just a display change. `face_count`
+(deepfake check) is the one exception kept: it's a factual detection count
+supporting a "no face visible" reason, not a real/fake-leaning number.
+`backend/schemas.py`'s `UploadOut.confidence` became `Optional[float]` to
+allow this. New end-to-end tests assert the redaction through the real
+endpoints, not just the pure quality functions.
 
 ## Face-presence gate for the deepfake/face-swap check (2026-09-17)
 
