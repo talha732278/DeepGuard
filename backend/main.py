@@ -627,12 +627,18 @@ def assess_video_compression(path, video_metadata):
     }
 
 def compute_review_status(verdict):
-    """UNCERTAIN verdicts wait for the uploader to say which it actually is,
-    instead of being shown as a final answer — the model doesn't get the
-    last word on the cases it flagged as unsure itself. Standalone for the
-    same reason as apply_uncertainty: unit-testable without real model
-    inference."""
-    return "needs_confirmation" if verdict == "UNCERTAIN" else "auto_approved"
+    """Always auto-approved -- no media type prompts the uploader to
+    self-report which it actually is. Originally UNCERTAIN verdicts (image/
+    video/audio alike) used to wait on a "which is it, really?" confirmation;
+    removed by explicit product decision since self-reporting a verdict the
+    model couldn't determine isn't meaningful confirmation for any of the
+    three checks, not just audio's especially-common case. The `verdict`
+    parameter is kept (rather than removed) so existing call sites and the
+    historical /confirm-verdict endpoint -- still live for any row already
+    sitting in needs_confirmation from before this change -- don't need to
+    change shape. Standalone for the same reason as apply_uncertainty:
+    unit-testable without real model inference."""
+    return "auto_approved"
 
 def verdict_options_for(media_type, detection_type):
     """The set of verdicts a user can pick from to resolve an UNCERTAIN

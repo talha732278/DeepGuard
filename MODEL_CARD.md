@@ -102,11 +102,10 @@ verdict is now *displayed* as **INCONCLUSIVE** everywhere (detail page,
 History, Activity Calendar, PDF report, the public `/verify` page) —
 purely a display relabel (`verdictLabel()` on the frontend, `_verdict_label()`
 in `report.py`); the underlying `verdict` value stored and returned by the
-API is still literally `"UNCERTAIN"`, so `compute_review_status`, the
-self-service confirmation flow, and every other backend check are
-unaffected. Rationale: since this is the common case (~99% of genuine
-audio), "UNCERTAIN" reads like a failure/error state rather than the
-expected honest answer it actually is. Image/video's own UNCERTAIN is
+API is still literally `"UNCERTAIN"`. Rationale: since this is the common
+case (~99% of genuine audio), "UNCERTAIN" reads like a failure/error state
+rather than the expected honest answer it actually is. Image/video's own
+UNCERTAIN is
 unaffected — that one really is a quality-gate failure, not the common
 outcome. `build_audio_explanation`'s text also dropped the literal word
 "UNCERTAIN" from its sentence to match.
@@ -117,6 +116,26 @@ explicitly as "No audio track was found in this video") from a genuine
 extraction failure (model unavailable, corrupt stream — stays silent, as
 before, since claiming "no audio" there would be misleading when there
 might actually be an audio track that just couldn't be read).
+
+**Self-service confirmation disabled for audio, then for every media type,
+same day.** Image/video/audio's UNCERTAIN results used to prompt the
+uploader to confirm which it actually is (`compute_review_status` →
+`needs_confirmation`) — a deliberate original design for genuinely rare
+quality-gate misses. Disabled first for audio alone (its UNCERTAIN,
+displayed as INCONCLUSIVE, is the *expected* outcome for ~99% of genuine
+real audio under the calibrated threshold, not a rare edge case — self-
+reporting a verdict the model structurally can't verify, REAL precision
+caps at ~78.5%, isn't meaningful confirmation there), then extended to
+image and video for product-wide consistency by explicit decision: no
+media type asks the uploader to self-report a verdict the model couldn't
+determine. `compute_review_status` now unconditionally returns
+`"auto_approved"` for every verdict. The `/confirm-verdict` endpoint,
+`verdict_options_for`, and the frontend confirm-prompt UI are all still
+live as infrastructure (for any historical upload already sitting in
+`needs_confirmation` from before this change) — they just never trigger
+for new analyses anymore, for any media type. Video Check's secondary
+audio-track signal was never part of the confirmation flow to begin with
+(no independent Upload record of its own).
 
 Not pursued: RawNet2/AASIST or other specialized anti-spoofing
 architectures (the simple CNN was the deliberate first-pass choice);

@@ -968,6 +968,11 @@ def test_analyze_audio_uncertain_hides_confidence_and_breakdown(tmp_path):
     assert data["confidence"] is None
     assert data["class_scores"] is None
     assert "too quiet" in data["explanation"].lower()
+    # Unlike image/video, audio never asks the uploader to confirm REAL/
+    # SPOOF -- INCONCLUSIVE (the display label for UNCERTAIN) is the
+    # expected outcome for ~99% of genuine real audio, not a rare edge
+    # case worth prompting on.
+    assert data["review_status"] == "auto_approved"
 
 
 class _FakeAudioModel:
@@ -1955,10 +1960,15 @@ def test_download_report_after_confirmation_reflects_the_confirmed_verdict():
     assert len(resp.content) > 1000
 
 
-# ---------- self-service verdict confirmation ----------
+# ---------- self-service verdict confirmation (legacy rows only --
+# compute_review_status no longer produces needs_confirmation for new
+# analyses, see below) ----------
 
-def test_compute_review_status_flags_only_uncertain_verdicts():
-    assert compute_review_status("UNCERTAIN") == "needs_confirmation"
+def test_compute_review_status_always_auto_approves():
+    """No media type prompts the uploader to self-report a verdict the
+    model couldn't determine -- not just for UNCERTAIN, for every verdict,
+    regardless of media type."""
+    assert compute_review_status("UNCERTAIN") == "auto_approved"
     assert compute_review_status("FAKE") == "auto_approved"
     assert compute_review_status("REAL") == "auto_approved"
     assert compute_review_status("DEEPFAKE") == "auto_approved"
