@@ -1,9 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { ShieldCheck, ArrowLeft, XCircle } from 'lucide-react';
+import { Award, ShieldCheck, ArrowLeft, XCircle } from 'lucide-react';
 import { verifyReport } from '../api';
 import { badgeClass, detectionLabel, verdictLabel } from '../utils/dashboardHelpers';
+import VerificationCertificate from '../components/VerificationCertificate';
+import { downloadCertificateImage } from '../utils/downloadCertificate';
 
 // Public, no-login page a QR code on a downloaded report links to —
 // reached by a stranger who scanned a printed/forwarded report, never by
@@ -16,7 +18,19 @@ function Verify() {
   const [data, setData] = useState(null);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState('');
+  const [generatingCertificate, setGeneratingCertificate] = useState(false);
+  const certificateRef = useRef(null);
   const isLoggedIn = !!localStorage.getItem('token');
+
+  const onDownloadCertificate = async () => {
+    setGeneratingCertificate(true);
+    try {
+      await downloadCertificateImage(certificateRef.current, `${data.case_id}-certificate.png`);
+    } catch {
+      setError('Could not generate the certificate. Please try again.');
+    }
+    setGeneratingCertificate(false);
+  };
 
   useEffect(() => {
     setData(null);
@@ -106,6 +120,30 @@ function Verify() {
               This confirms a genuine DeepGuard analysis exists for this case and restates its
               result exactly as produced. It is evidence from our analysis — not independent proof
               of what the original content actually shows.
+            </div>
+
+            <button
+              type="button"
+              className="download-report-btn"
+              onClick={onDownloadCertificate}
+              disabled={generatingCertificate}
+            >
+              <Award size={13} style={{ verticalAlign: -2, marginRight: 6 }} />
+              {generatingCertificate ? 'Preparing…' : 'Download Certificate'}
+            </button>
+            <div style={{ position: 'fixed', left: -99999, top: 0 }} aria-hidden="true">
+              <VerificationCertificate
+                ref={certificateRef}
+                caseId={data.case_id}
+                mediaType={data.media_type}
+                detectionType={data.detection_type}
+                verdict={data.verdict}
+                confidence={data.confidence}
+                uploadedAt={data.uploaded_at}
+                fileHash={data.file_hash}
+                modelVersion={data.model_version}
+                confirmed={data.review_status === 'confirmed'}
+              />
             </div>
           </motion.div>
         )}

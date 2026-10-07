@@ -23,10 +23,11 @@ function DashboardShellInner({ sidebarOpen, setSidebarOpen }) {
           </button>
           <div className="console-statusbar">
             <span>DEEPGUARD CONSOLE</span>
-            <span>
+            <span className="console-statusbar-detail">
               IMAGE MODEL <b>ONLINE</b> &nbsp;//&nbsp; DEEPFAKE/FACE-SWAP MODEL <b>ONLINE</b>
               &nbsp;//&nbsp; AI-GENERATED VIDEO MODEL <b>ONLINE</b>
             </span>
+            <span className="console-statusbar-compact">All models <b>ONLINE</b></span>
           </div>
           <UserMenu />
         </div>

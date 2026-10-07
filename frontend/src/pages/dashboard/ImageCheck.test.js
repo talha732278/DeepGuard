@@ -1,4 +1,6 @@
 import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { toPng } from 'html-to-image';
+import { toCanvas } from 'qrcode';
 import ImageCheck from './ImageCheck';
 import { analyzeImage, checkDuplicate, getMyUploads, getMyStats, downloadReport, confirmVerdict } from '../../api';
 import { renderWithProviders, emptyStats, makeFile } from '../../test-utils/renderWithProviders';
@@ -15,6 +17,14 @@ jest.mock('../../api', () => ({
   getErrorMessage: (err, fallback) => err?.response?.data?.detail || fallback,
 }));
 
+jest.mock('html-to-image', () => ({
+  toPng: jest.fn().mockResolvedValue('data:image/png;base64,mock'),
+}));
+
+jest.mock('qrcode', () => ({
+  toCanvas: jest.fn().mockResolvedValue(undefined),
+}));
+
 beforeEach(() => {
   analyzeImage.mockReset();
   checkDuplicate.mockReset();
@@ -25,6 +35,12 @@ beforeEach(() => {
   checkDuplicate.mockResolvedValue({ data: { is_duplicate: false } });
   getMyUploads.mockResolvedValue({ data: [] });
   getMyStats.mockResolvedValue({ data: emptyStats });
+  // resetMocks (CRA's jest default) wipes mockResolvedValue between every
+  // test, not just .mockReset() calls -- these two are called from a
+  // useEffect via .then()/.catch() (not awaited), so an undefined return
+  // after reset throws synchronously instead of silently resolving.
+  toPng.mockResolvedValue('data:image/png;base64,mock');
+  toCanvas.mockResolvedValue(undefined);
   window.URL.createObjectURL = jest.fn(() => 'blob:mock-url');
   window.URL.revokeObjectURL = jest.fn();
   window.HTMLAnchorElement.prototype.click = jest.fn();
@@ -112,6 +128,36 @@ test('clicking Download Report fetches the PDF and triggers a real download for 
   await waitFor(() => expect(downloadReport).toHaveBeenCalledWith(7));
   await waitFor(() => expect(window.URL.createObjectURL).toHaveBeenCalled());
   expect(window.URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
+});
+
+test('clicking Download Certificate renders a full certificate (QR, confidence, model version) and triggers a PNG download', async () => {
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 8, media_type: 'image', detection_type: 'ai_generated', verdict: 'FAKE', confidence: 97.5,
+      class_scores: { fake: 97.5, real: 2.5 }, heatmap_path: 'uploads/heatmap_test.jpg', explanation: 'Test explanation.',
+      file_hash: 'a'.repeat(64), uploaded_at: '2026-10-07T12:00:00Z',
+      analysis_meta: { model_version: '2026-09-14' },
+    },
+  });
+
+  renderImageCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+  await screen.findByText('FAKE', { selector: '.verdict-badge' });
+
+  await waitFor(() => expect(toCanvas).toHaveBeenCalledWith(
+    expect.anything(), expect.stringContaining('/verify/DG-00008'), expect.any(Object)
+  ));
+
+  fireEvent.click(screen.getByRole('button', { name: /download certificate/i }));
+
+  await waitFor(() => expect(toPng).toHaveBeenCalled());
+  expect(document.querySelector('.certificate-card.cert-fake')).toBeInTheDocument();
+  expect(document.querySelector('.cert-stub-caseid')).toHaveTextContent('DG-00008');
+  expect(document.querySelector('.cert-confidence')).toHaveTextContent('97.5% confidence');
+  expect(document.querySelector('.cert-meta-group')).toHaveTextContent('Model 2026-09-14');
+  expect(document.querySelector('.cert-qr-plate canvas')).toBeInTheDocument();
 });
 
 test('a quality-gated scan renders as UNCERTAIN with no confidence or breakdown shown', async () => {

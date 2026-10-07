@@ -426,6 +426,8 @@ a { color: inherit; text-decoration: none; }
 
 .console-statusbar b { color: var(--green); font-weight: 700; }
 
+.console-statusbar-compact { display: none; }
+
 .topbar .console-statusbar {
   flex: 1;
   min-width: 0;
@@ -1261,6 +1263,12 @@ a { color: inherit; text-decoration: none; }
   opacity: 0.8;
 }
 
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
 .download-report-btn {
   display: inline-flex;
   align-items: center;
@@ -1871,7 +1879,24 @@ tr:hover td { background: var(--panel2); }
   .type-btn, .detection-pill { border-right: none; border-bottom: 1.5px solid var(--line-bright); }
   .type-btn:last-child, .detection-pill:last-child { border-bottom: none; }
 
-  .console-statusbar { flex-direction: column; align-items: flex-start; }
+  /* Below this width the hamburger + statusbar + avatar all share one
+     topbar row -- the full per-model breakdown has nowhere to wrap to
+     without the pill shape turning into a tall, misshapen blob, so it
+     swaps for a short one-line summary instead of trying to fit more
+     text into less space. */
+  .console-statusbar-detail { display: none; }
+  .console-statusbar-compact { display: inline; }
+  .console-statusbar { flex-wrap: nowrap; }
+}
+
+@media (max-width: 600px) {
+  /* Even the compact summary has nowhere to go once the hamburger and
+     avatar alone leave well under 200px between them -- this status pill
+     is trust decoration, not navigation, so it's dropped entirely rather
+     than fighting for space; the topbar still works fine as just the two
+     controls either side. */
+  .topbar .console-statusbar { display: none; }
+  .topbar { justify-content: space-between; }
 }
 
 /* ============================================================
@@ -2088,3 +2113,107 @@ tr:hover td { background: var(--panel2); }
 .verify-not-found-title { font: 700 14px/1.3 var(--sans); color: var(--ink); margin-bottom: 4px; }
 
 .verify-not-found-sub { font: 500 12.5px/1.5 var(--sans); color: var(--ink-dim); }
+
+/* --- Verification certificate (shareable PNG export) ---
+   Ticket/boarding-pass shape rather than a generic rounded card: the
+   perforation is a real structural device, separating "the verdict" from
+   "the reference stub," not decoration. Locked to the dark brand palette
+   always (not theme-aware) -- a certificate is a portable artifact that
+   should look the same wherever it's shared, independent of the viewer's
+   own light/dark preference. 1200x630 so it also behaves as a sane social
+   link-preview image if ever reused that way. */
+.certificate-card {
+  position: relative;
+  width: 1200px;
+  height: 460px;
+  display: flex;
+  background: #0d0d0c;
+  color: #f7f7f2;
+  font-family: var(--sans);
+  border: 1px solid #47473f;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.cert-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  padding: 0 64px;
+}
+
+.cert-brand {
+  font: 800 20px/1 var(--sans);
+  letter-spacing: 0.01em;
+  color: #ff90e8;
+}
+
+.cert-verdict { font-weight: 900; line-height: 1; white-space: nowrap; }
+.cert-real .cert-verdict { color: #3ddc84; }
+.cert-fake .cert-verdict,
+.cert-deepfake .cert-verdict,
+.cert-faceswap .cert-verdict,
+.cert-ai-generated .cert-verdict { color: #ff5c6c; }
+.cert-uncertain .cert-verdict { color: #ffc857; }
+
+.cert-confidence { font: 600 18px/1 var(--sans); color: #9c9c93; }
+.cert-check-label { font: 600 22px/1.3 var(--sans); color: #9c9c93; }
+
+.cert-confirmed-note { font: 500 13px/1.4 var(--sans); font-style: italic; color: #9c9c93; }
+
+/* A loosely-related cluster of secondary facts (date/model/hash) -- a
+   tighter internal gap than the gap separating it from the verdict block
+   above reads as "one group" without needing a middot/em-dash joiner. */
+.cert-meta-group { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.cert-meta-line { font: 500 14px/1.3 var(--sans); color: #9c9c93; }
+.cert-hash { font-family: var(--mono); }
+
+.cert-stub {
+  position: relative;
+  width: 300px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 0 28px;
+  border-left: 2px dashed #47473f;
+}
+
+.cert-stub::before,
+.cert-stub::after {
+  content: '';
+  position: absolute;
+  left: -15px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #0d0d0c;
+  border: 1px solid #47473f;
+}
+.cert-stub::before { top: -15px; }
+.cert-stub::after { bottom: -15px; }
+
+/* A crisp white "stamp" plate is what makes the QR scan reliably (pure
+   black-on-white beats brand colors here) and doubles as a graphic device
+   in its own right against the dark stub -- the stub's one bold moment,
+   deliberately not competing with the verdict's color on the other side. */
+.cert-qr-plate {
+  width: 120px;
+  height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  border-radius: var(--radius-sm);
+}
+.cert-qr-plate canvas { width: 104px; height: 104px; display: block; }
+
+.cert-stub-scan { font: 600 13px/1 var(--sans); color: #f7f7f2; margin-top: 2px; }
+.cert-stub-url { font: 500 11.5px/1.3 var(--mono); color: #ff90e8; word-break: break-all; }
+.cert-stub-caseid { margin-top: 6px; font: 700 20px/1 var(--mono); }
+.cert-stub-disclaimer { font: 500 12.5px/1.5 var(--sans); color: #9c9c93; }

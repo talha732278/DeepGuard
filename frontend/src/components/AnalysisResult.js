@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { AlertTriangle, FileDown, HelpCircle } from 'lucide-react';
+import { AlertTriangle, Award, FileDown, HelpCircle } from 'lucide-react';
 import { useDashboard } from '../context/DashboardContext';
 import { getErrorMessage } from '../api';
 import {
   badgeClass, detectionLabel, heatmapUrl, sigKind, sigLabel, formatFileSize,
   verdictOptionsFor, timelineBucket, timelineLabel, formatTimestamp,
-  buildTimelineSegments, METADATA_LABELS, verdictLabel,
+  buildTimelineSegments, METADATA_LABELS, verdictLabel, caseIdFor,
 } from '../utils/dashboardHelpers';
+import VerificationCertificate from './VerificationCertificate';
+import { downloadCertificateImage } from '../utils/downloadCertificate';
 
 // Shared "here's what we found" block — the verdict banner, confirm-verdict
 // prompt, PDF download, evidence hash, signal readout, and the expandable
@@ -16,6 +18,8 @@ import {
 function AnalysisResult({ result, onResultChange, onError }) {
   const { confirmingId, handleConfirmVerdict, downloadingId, handleDownloadReport } = useDashboard();
   const [selectedFrame, setSelectedFrame] = useState(null);
+  const [generatingCertificate, setGeneratingCertificate] = useState(false);
+  const certificateRef = useRef(null);
 
   useEffect(() => {
     setSelectedFrame(null);
@@ -40,6 +44,17 @@ function AnalysisResult({ result, onResultChange, onError }) {
     } catch (err) {
       onError(getErrorMessage(err, 'Could not download the report. Please try again.'));
     }
+  };
+
+  const onDownloadCertificate = async () => {
+    onError('');
+    setGeneratingCertificate(true);
+    try {
+      await downloadCertificateImage(certificateRef.current, `deepguard-${result.id}-certificate.png`);
+    } catch (err) {
+      onError('Could not generate the certificate. Please try again.');
+    }
+    setGeneratingCertificate(false);
   };
 
   return (
@@ -92,15 +107,40 @@ function AnalysisResult({ result, onResultChange, onError }) {
                 re-sharing) — detection accuracy may be reduced.
               </div>
             )}
-            <button
-              type="button"
-              className="download-report-btn"
-              onClick={onDownload}
-              disabled={downloadingId === result.id}
-            >
-              <FileDown size={13} style={{ verticalAlign: -2, marginRight: 6 }} />
-              {downloadingId === result.id ? 'Preparing…' : 'Download Report (PDF)'}
-            </button>
+            <div className="result-actions">
+              <button
+                type="button"
+                className="download-report-btn"
+                onClick={onDownload}
+                disabled={downloadingId === result.id}
+              >
+                <FileDown size={13} style={{ verticalAlign: -2, marginRight: 6 }} />
+                {downloadingId === result.id ? 'Preparing…' : 'Download Report (PDF)'}
+              </button>
+              <button
+                type="button"
+                className="download-report-btn"
+                onClick={onDownloadCertificate}
+                disabled={generatingCertificate}
+              >
+                <Award size={13} style={{ verticalAlign: -2, marginRight: 6 }} />
+                {generatingCertificate ? 'Preparing…' : 'Download Certificate'}
+              </button>
+            </div>
+            <div style={{ position: 'fixed', left: -99999, top: 0 }} aria-hidden="true">
+              <VerificationCertificate
+                ref={certificateRef}
+                caseId={caseIdFor(result.id)}
+                mediaType={result.media_type}
+                detectionType={result.detection_type}
+                verdict={result.verdict}
+                confidence={result.confidence}
+                uploadedAt={result.uploaded_at}
+                fileHash={result.file_hash}
+                modelVersion={result.analysis_meta?.model_version}
+                confirmed={result.review_status === 'confirmed'}
+              />
+            </div>
             {result.file_hash && (
               <div className="evidence-hash">
                 <span className="evidence-hash-label">SHA-256</span>

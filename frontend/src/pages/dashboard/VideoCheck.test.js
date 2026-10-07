@@ -1,4 +1,5 @@
 import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { toCanvas } from 'qrcode';
 import VideoCheck from './VideoCheck';
 import { analyzeVideo, checkDuplicate, getMyUploads, getMyStats } from '../../api';
 import { renderWithProviders, emptyStats, makeFile } from '../../test-utils/renderWithProviders';
@@ -15,6 +16,15 @@ jest.mock('../../api', () => ({
   getErrorMessage: (err, fallback) => err?.response?.data?.detail || fallback,
 }));
 
+// The certificate (always mounted off-screen alongside any result) draws a
+// QR code on mount -- mocked here even though this file never exercises
+// the download flow itself, so jsdom's missing canvas implementation
+// doesn't produce console noise from the real library's silently-caught
+// rejection on every test.
+jest.mock('qrcode', () => ({
+  toCanvas: jest.fn().mockResolvedValue(undefined),
+}));
+
 beforeEach(() => {
   analyzeVideo.mockReset();
   checkDuplicate.mockReset();
@@ -23,6 +33,8 @@ beforeEach(() => {
   checkDuplicate.mockResolvedValue({ data: { is_duplicate: false } });
   getMyUploads.mockResolvedValue({ data: [] });
   getMyStats.mockResolvedValue({ data: emptyStats });
+  // resetMocks (CRA's jest default) wipes mockResolvedValue between tests.
+  toCanvas.mockResolvedValue(undefined);
 });
 
 function renderVideoCheck() {

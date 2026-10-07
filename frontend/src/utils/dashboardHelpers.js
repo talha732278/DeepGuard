@@ -30,6 +30,12 @@ export const verdictLabel = (verdict, mediaType) => {
   return verdict;
 };
 
+// Mirrors report.py's _case_id_for exactly (same "DG-00042" format, pure
+// function of the existing int PK, no new backend field needed) -- the
+// private result object only ever has the raw id, while the public
+// /verify/{case_id} response already carries the formatted case_id.
+export const caseIdFor = (id) => `DG-${String(id).padStart(5, '0')}`;
+
 export const detectionLabel = (item) => {
   if (item.media_type === 'image') return 'AI-Generated Image Check';
   if (item.media_type === 'audio') return 'Voice Spoof Check';
