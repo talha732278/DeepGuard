@@ -20,6 +20,16 @@ export const badgeClass = (verdict) => {
   return '';
 };
 
+// Audio's UNCERTAIN case is ~99% of genuine (non-spoofed) clips (see
+// AUDIO_CONFIDENT_SPOOF_THRESHOLD in backend/main.py) — relabeled so it
+// doesn't read as a failure/error state for the common case. Image/video
+// UNCERTAIN is unaffected (that one really is a quality-gate failure, not
+// the expected common outcome).
+export const verdictLabel = (verdict, mediaType) => {
+  if (mediaType === 'audio' && verdict === 'UNCERTAIN') return 'INCONCLUSIVE';
+  return verdict;
+};
+
 export const detectionLabel = (item) => {
   if (item.media_type === 'image') return 'AI-Generated Image Check';
   if (item.media_type === 'audio') return 'Voice Spoof Check';

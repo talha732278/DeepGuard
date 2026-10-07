@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useDashboard } from '../context/DashboardContext';
-import { badgeClass, detectionLabel } from '../utils/dashboardHelpers';
+import { badgeClass, detectionLabel, verdictLabel } from '../utils/dashboardHelpers';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -135,7 +135,7 @@ function ActivityCalendar({ onClose }) {
                         {new Date(item.uploaded_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
                       </span>
                       <span className="activity-calendar-item-label">{detectionLabel(item)}</span>
-                      <span className={`badge ${badgeClass(item.verdict)}`}>{item.verdict}</span>
+                      <span className={`badge ${badgeClass(item.verdict)}`}>{verdictLabel(item.verdict, item.media_type)}</span>
                     </li>
                   ))}
                 </ul>

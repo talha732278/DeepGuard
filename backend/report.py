@@ -32,6 +32,16 @@ def _case_id_for(upload_id):
     sync for no real benefit."""
     return f"{CASE_ID_PREFIX}{upload_id:05d}"
 
+def _verdict_label(upload):
+    """Audio's UNCERTAIN case is ~99% of genuine (non-spoofed) clips (see
+    AUDIO_CONFIDENT_SPOOF_THRESHOLD in main.py) — relabeled for display so
+    the report doesn't read as a failure/error state for the common case.
+    Image/video UNCERTAIN is unaffected (that one really is a quality-gate
+    failure, not the expected common outcome)."""
+    if upload.media_type == "audio" and upload.verdict == "UNCERTAIN":
+        return "INCONCLUSIVE"
+    return upload.verdict
+
 def _upload_id_from_case_id(case_id):
     """Parses a 'DG-00123'-style case ID back to its int upload id, or
     None if it isn't even validly formatted — the caller still has to
@@ -208,7 +218,7 @@ def generate_report_pdf(upload) -> bytes:
     verdict_color = VERDICT_COLORS.get(upload.verdict, INK)
     c.setFont("Courier-Bold", 28)
     c.setFillColor(verdict_color)
-    c.drawString(margin, y, upload.verdict)
+    c.drawString(margin, y, _verdict_label(upload))
     y -= 8 * mm
     if upload.confidence is not None:
         c.setFont("Courier", 11)
@@ -217,11 +227,12 @@ def generate_report_pdf(upload) -> bytes:
         y -= 6 * mm
 
     if upload.review_status == "confirmed" and upload.original_verdict:
+        original_label = "INCONCLUSIVE" if upload.media_type == "audio" and upload.original_verdict == "UNCERTAIN" else upload.original_verdict
         c.setFont("Courier-Oblique", 8)
         c.setFillColor(DIM)
         c.drawString(
             margin, y,
-            f"The model was originally unsure ({upload.original_verdict}) — the uploader confirmed this verdict.",
+            f"The model was originally unsure ({original_label}) — the uploader confirmed this verdict.",
         )
         y -= 5 * mm
 
@@ -317,8 +328,11 @@ def generate_report_pdf(upload) -> bytes:
 
     # --- Audio track analysis (video only — secondary voice-spoof signal
     # from the video's extracted audio track, same model as a standalone
-    # audio upload) ---
-    if upload.audio_analysis:
+    # audio upload). Only shown when it actually catches a spoofed voice:
+    # UNCERTAIN is ~99% of genuine videos (see AUDIO_CONFIDENT_SPOOF_THRESHOLD
+    # in main.py — REAL is never asserted automatically), so surfacing it
+    # unconditionally would just be noise on almost every real video.
+    if upload.audio_analysis and upload.audio_analysis["verdict"] == "SPOOF":
         a = upload.audio_analysis
         c.setFont("Courier-Bold", 9)
         c.setFillColor(INK)
@@ -326,10 +340,7 @@ def generate_report_pdf(upload) -> bytes:
         y -= 7 * mm
         c.setFont("Courier", 9)
         c.setFillColor(VERDICT_COLORS.get(a["verdict"], INK))
-        if a["confidence"] is not None:
-            c.drawString(margin, y, f"{a['verdict']} ({a['confidence']:.1f}% confidence)")
-        else:
-            c.drawString(margin, y, f"{a['verdict']} — {a.get('quality_issue') or 'not usable for a reliable analysis'}")
+        c.drawString(margin, y, f"{a['verdict']} ({a['confidence']:.1f}% confidence)")
         y -= 6 * mm
         bar_width = width - 2 * margin
         for key, pct in sorted((a.get("class_scores") or {}).items(), key=lambda kv: -kv[1]):

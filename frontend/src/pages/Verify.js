@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ShieldCheck, ArrowLeft, XCircle } from 'lucide-react';
 import { verifyReport } from '../api';
-import { badgeClass, detectionLabel } from '../utils/dashboardHelpers';
+import { badgeClass, detectionLabel, verdictLabel } from '../utils/dashboardHelpers';
 
 // Public, no-login page a QR code on a downloaded report links to —
 // reached by a stranger who scanned a printed/forwarded report, never by
@@ -72,7 +72,7 @@ function Verify() {
             transition={{ duration: 0.4 }}
           >
             <div className="verify-check-label">{detectionLabel(data)}</div>
-            <div className={`verdict-badge ${badgeClass(data.verdict)}`}>{data.verdict}</div>
+            <div className={`verdict-badge ${badgeClass(data.verdict)}`}>{verdictLabel(data.verdict, data.media_type)}</div>
             {data.confidence != null && (
               <div className="confidence-text">Confidence {data.confidence.toFixed(1)}%</div>
             )}

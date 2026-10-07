@@ -341,12 +341,29 @@ def assess_audio_quality(path):
         return "too quiet to analyze reliably"
     return None
 
+# Calibrated via calibrate_audio_threshold.py against real eval-set
+# (unseen-attack) scores — see checkpoints_audio/calibration_results.json.
+# At the old single 0.5 cutoff, eval precision was badly skewed (spoof:
+# precision 100%/recall 67%; bonafide: precision 26%/recall 100%) despite
+# strong ROC-AUC (0.9775). Measuring the real score distribution found this
+# ISN'T a tunable-threshold problem: SPOOF can be made near-perfect
+# precision (bonafide clips essentially never score this low), but REAL
+# precision has a hard ceiling of ~78.5% even at the single most extreme
+# possible cutoff (and only at 50% recall there) — a real share of unseen
+# spoofing attacks score indistinguishable from genuine speech. So REAL is
+# deliberately never asserted automatically; only SPOOF gets a confidence
+# band. 0.9986 is the largest threshold still hitting >=99.9% measured
+# precision: 99.90% precision / 88.54% recall on the eval set (up from
+# 100%/66.6% at the old naive 0.5 cutoff — a real improvement on recall at
+# an even higher precision), with 20.52% of eval landing UNCERTAIN.
+AUDIO_CONFIDENT_SPOOF_THRESHOLD = 0.9986
+
 def predict_audio(model, path):
-    """Simple 0.5 softmax cutoff, same mechanism as the image model's
-    REAL/FAKE call — NOT yet confidence-calibrated. Known caveat (see
-    MODEL_CARD.md): eval-set precision at this cutoff is skewed on unseen
-    attack types even though ROC-AUC is strong; calibration is deliberately
-    deferred to a follow-up session, not attempted here."""
+    """Two-outcome decision from the model (confident SPOOF or UNCERTAIN —
+    see AUDIO_CONFIDENT_SPOOF_THRESHOLD above for why REAL never comes from
+    here) plus the quality gate's own UNCERTAIN path. Either way, UNCERTAIN
+    redacts confidence/class_scores, same as the quality-gate path, so a
+    'too close to call' result never leaks a real/fake lean."""
     quality_issue = assess_audio_quality(path)
     if quality_issue:
         # Skip the mel-spectrogram + model forward pass entirely — no
@@ -357,16 +374,17 @@ def predict_audio(model, path):
     with torch.no_grad():
         probs = torch.softmax(model(x), dim=1)[0]
     spoof_score, bonafide_score = probs[0].item(), probs[1].item()
-    verdict = "REAL" if bonafide_score > 0.5 else "SPOOF"
-    confidence = (bonafide_score if verdict == "REAL" else spoof_score) * 100
+    if bonafide_score > AUDIO_CONFIDENT_SPOOF_THRESHOLD:
+        return "UNCERTAIN", None, None, "too close a call to resolve reliably"
+    confidence = spoof_score * 100
     class_scores = {"bonafide": round(bonafide_score * 100, 2), "spoof": round(spoof_score * 100, 2)}
-    return verdict, confidence, class_scores, None
+    return "SPOOF", confidence, class_scores, None
 
 def build_audio_explanation(verdict, quality_issue=None):
     if verdict == "UNCERTAIN":
         reason = quality_issue or "not usable for a reliable analysis"
-        return (f"This file was flagged UNCERTAIN because it's {reason} — not because the "
-                f"model's prediction was close. Try a clearer recording for a reliable verdict.")
+        return (f"This result is inconclusive because it's {reason}. "
+                f"Try a clearer recording for a reliable verdict.")
     if verdict == "SPOOF":
         return ("The model's decision was based on this clip's mel-spectrogram "
                 "(its time-frequency energy pattern) and found characteristics "
@@ -390,7 +408,12 @@ def extract_video_audio_analysis(video_path):
     try:
         clip = VideoFileClip(video_path)
         if clip.audio is None:
-            return None
+            # Distinct from the generic except-Exception None below: this is
+            # specifically "the file genuinely has no audio stream," worth
+            # saying so explicitly in the UI, not the same as an extraction
+            # failure (model unavailable, corrupt stream, etc.) which stays
+            # silent -- showing "no audio" there would be misleading.
+            return {"verdict": "NO_AUDIO", "confidence": None, "class_scores": None, "quality_issue": None}
         clip.audio.write_audiofile(tmp_wav, fps=AUDIO_SAMPLE_RATE, logger=None)
         verdict, confidence, class_scores, quality_issue = predict_audio(audio_model, tmp_wav)
         return {

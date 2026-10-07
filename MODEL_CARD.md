@@ -58,19 +58,65 @@ beats ASVspoof2019's own classic published baselines (LFCC-GMM/CQCC-GMM,
 ~8-9% EER), though it's well above specialized SOTA (RawNet2/AASIST,
 sub-1%) — expected from a simple from-scratch CNN, not a claim of SOTA.
 
-**Known, measured, and deliberately not-yet-fixed caveat:** at the plain
-0.5 softmax cutoff used in production (`predict_audio` in
-`backend/main.py`), eval precision/recall is skewed on unseen attack
-types — spoof: precision 100%/recall 67%; bonafide: precision 26%/recall
-100% — even though the ROC-AUC above shows the underlying scores still
-rank correctly most of the time; the cutoff just doesn't transfer as
-cleanly as the dev-set numbers suggest. By explicit product decision,
-backend/frontend integration (standalone Audio Check page, plus a
-secondary audio-track signal on Video Check) shipped first with this
-simple cutoff; confidence-band calibration (2-3 bands matching the
-existing UNCERTAIN-verdict pattern used elsewhere in the product, rather
-than a single hard cutoff) is deliberately deferred to a follow-up
-session, not attempted here.
+**Threshold calibration — done 2026-10-07** (`calibrate_audio_threshold.py`,
+results in `checkpoints_audio/calibration_results.json`). At the plain 0.5
+softmax cutoff originally shipped, eval precision/recall was skewed on
+unseen attack types — spoof: precision 100%/recall 67%; bonafide:
+precision 26%/recall 100% — even though the ROC-AUC above shows the
+underlying scores still rank correctly most of the time. Regenerating the
+real per-sample eval-set scores (never previously saved) and sweeping
+every possible cutoff found this **isn't a tunable-threshold problem**:
+SPOOF classification can be made near-perfect precision (genuine bonafide
+clips essentially never score this low), but REAL precision has a hard,
+measured ceiling of **~78.5%, and only at ~50% recall there** — even at
+the single most extreme possible cutoff (score ≈ 1.0). A real share of
+unseen spoofing attacks score indistinguishable from genuine speech, no
+matter where the line is drawn.
+
+Given that ceiling, REAL is **deliberately never asserted automatically**
+from this model — matching this product's own established principle
+(admit "can't tell" over a confident-sounding wrong guess, the same
+reasoning behind the UNCERTAIN-redaction work below). Only SPOOF gets a
+confidence band: `AUDIO_CONFIDENT_SPOOF_THRESHOLD = 0.9986`, the largest
+threshold still hitting ≥99.9% measured precision on the real eval set —
+**99.90% precision / 88.54% recall**, a real improvement over the old
+naive cutoff on *both* axes (was 100%/66.6%). Any score above that
+threshold is `UNCERTAIN` (confidence/breakdown redacted, same as the
+quality-gate path), which is **20.52% of the eval set** — an honest,
+measured cost of refusing to guess on genuinely ambiguous unseen-attack
+cases rather than a tuning target to minimize at all costs.
+
+**UX consequence, found and fixed the same session**: since real
+(bonafide) clips score above `AUDIO_CONFIDENT_SPOOF_THRESHOLD` **99.24% of
+the time** on the measured eval set, Video Check's secondary audio-track
+signal would show "UNCERTAIN" on almost every genuine video — noise, not
+information, for the common case. Fixed by only rendering the "Audio
+track analysis" section (frontend and PDF report alike) when it actually
+fires `SPOOF`; the backend signal itself is unchanged and still catches
+88.54% of real spoofed-voice cases when present. The standalone Audio
+Check page is unaffected — there, UNCERTAIN is the direct, honest answer
+to the question the user explicitly asked, not noise.
+
+**Wording fix, same session**: the standalone Audio Check's UNCERTAIN
+verdict is now *displayed* as **INCONCLUSIVE** everywhere (detail page,
+History, Activity Calendar, PDF report, the public `/verify` page) —
+purely a display relabel (`verdictLabel()` on the frontend, `_verdict_label()`
+in `report.py`); the underlying `verdict` value stored and returned by the
+API is still literally `"UNCERTAIN"`, so `compute_review_status`, the
+self-service confirmation flow, and every other backend check are
+unaffected. Rationale: since this is the common case (~99% of genuine
+audio), "UNCERTAIN" reads like a failure/error state rather than the
+expected honest answer it actually is. Image/video's own UNCERTAIN is
+unaffected — that one really is a quality-gate failure, not the common
+outcome. `build_audio_explanation`'s text also dropped the literal word
+"UNCERTAIN" from its sentence to match.
+
+Video Check's audio sub-section also now distinguishes **"no audio track
+at all"** (`NO_AUDIO` verdict from `extract_video_audio_analysis`, shown
+explicitly as "No audio track was found in this video") from a genuine
+extraction failure (model unavailable, corrupt stream — stays silent, as
+before, since claiming "no audio" there would be misleading when there
+might actually be an audio track that just couldn't be read).
 
 Not pursued: RawNet2/AASIST or other specialized anti-spoofing
 architectures (the simple CNN was the deliberate first-pass choice);

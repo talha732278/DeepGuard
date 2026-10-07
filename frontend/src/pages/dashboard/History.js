@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { FileDown } from 'lucide-react';
 import { useDashboard } from '../../context/DashboardContext';
 import { getErrorMessage } from '../../api';
-import { badgeClass, detectionLabel, verdictOptionsFor } from '../../utils/dashboardHelpers';
+import { badgeClass, detectionLabel, verdictOptionsFor, verdictLabel } from '../../utils/dashboardHelpers';
 
 function History() {
   const { history, confirmingId, handleConfirmVerdict, downloadingId, handleDownloadReport } = useDashboard();
@@ -47,7 +47,7 @@ function History() {
             {history.map(item => (
               <tr key={item.id}>
                 <td>{detectionLabel(item)}</td>
-                <td><span className={`badge ${badgeClass(item.verdict)}`}>{item.verdict}</span></td>
+                <td><span className={`badge ${badgeClass(item.verdict)}`}>{verdictLabel(item.verdict, item.media_type)}</span></td>
                 <td>{item.confidence != null ? `${item.confidence.toFixed(1)}%` : '—'}</td>
                 <td>
                   {item.review_status === 'needs_confirmation' ? (

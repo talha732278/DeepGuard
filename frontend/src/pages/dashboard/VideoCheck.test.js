@@ -65,7 +65,12 @@ test('video analysis sends the selected detection_type to the real API', async (
   expect(await screen.findByText('AI-GENERATED', { selector: '.verdict-badge' })).toBeInTheDocument();
 });
 
-test('a video whose audio track is quality-gated shows the reason, not a spoof/bonafide breakdown', async () => {
+test('a video whose audio track is UNCERTAIN (quality-gated or just not confidently spoof) shows no audio section at all', async () => {
+  // Real audio scores UNCERTAIN ~99% of the time under the calibrated
+  // threshold (REAL is never auto-asserted — see AUDIO_CONFIDENT_SPOOF_
+  // THRESHOLD in main.py), so showing this unconditionally would be noise
+  // on almost every real video. The section only earns its place when it
+  // actually catches a spoofed voice.
   analyzeVideo.mockResolvedValueOnce({
     data: {
       id: 3, media_type: 'video', detection_type: 'ai_generated', verdict: 'REAL', confidence: 90.0,
@@ -79,10 +84,45 @@ test('a video whose audio track is quality-gated shows the reason, not a spoof/b
   fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
   fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
 
+  await screen.findByText('REAL', { selector: '.verdict-badge' });
+  expect(screen.queryByText('Audio track analysis')).not.toBeInTheDocument();
+});
+
+test('a video with no audio track at all says so explicitly', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 7, media_type: 'video', detection_type: 'ai_generated', verdict: 'REAL', confidence: 90.0,
+      class_scores: { ai_generated: 10.0, real: 90.0 }, heatmap_path: 'uploads/heatmap_test.jpg', explanation: 'Test explanation.',
+      audio_analysis: { verdict: 'NO_AUDIO', confidence: null, class_scores: null, quality_issue: null },
+    },
+  });
+
+  renderVideoCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
   await screen.findByText('Audio track analysis');
-  expect(screen.getByText(/too quiet to analyze reliably/i)).toBeInTheDocument();
-  expect(screen.queryByText('BONAFIDE')).not.toBeInTheDocument();
-  expect(screen.queryByText('SPOOF')).not.toBeInTheDocument();
+  expect(screen.getByText(/no audio track was found/i)).toBeInTheDocument();
+});
+
+test('a video whose audio track catches a spoofed voice shows the audio section with its breakdown', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 6, media_type: 'video', detection_type: 'ai_generated', verdict: 'REAL', confidence: 90.0,
+      class_scores: { ai_generated: 10.0, real: 90.0 }, heatmap_path: 'uploads/heatmap_test.jpg', explanation: 'Test explanation.',
+      audio_analysis: { verdict: 'SPOOF', confidence: 99.1, class_scores: { bonafide: 0.9, spoof: 99.1 } },
+    },
+  });
+
+  renderVideoCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('Audio track analysis');
+  expect(screen.getByText('SPOOF', { selector: '.verdict-badge' })).toBeInTheDocument();
+  expect(screen.getByText('99.1%')).toBeInTheDocument();
 });
 
 test('a video scan with a frame timeline renders one segment per sampled frame, merged into labeled ranges', async () => {

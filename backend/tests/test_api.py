@@ -6,6 +6,7 @@ upload directory (see conftest.py), so they never touch real user data.
 """
 import hashlib
 import io
+import math
 import os
 import shutil
 import subprocess
@@ -15,6 +16,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import soundfile as sf
+import torch
 from fastapi.testclient import TestClient
 from PIL import Image, ImageFilter
 
@@ -26,11 +28,12 @@ from main import (
     extract_frames_from_video, face_detector, _has_face, _face_count, compute_user_stats,
     _model_version, estimate_jpeg_quality, assess_image_compression, assess_video_compression,
     audio_model, AUDIO_NORM_MEAN, AUDIO_SAMPLE_RATE, extract_video_audio_analysis,
-    assess_audio_quality,
+    assess_audio_quality, predict_audio, build_audio_explanation,
+    AUDIO_CONFIDENT_SPOOF_THRESHOLD,
 )
 from report import (
     _timeline_label, _format_timestamp, _build_timeline_segments, _format_timeline_summary,
-    _case_id_for, _upload_id_from_case_id,
+    _case_id_for, _upload_id_from_case_id, _verdict_label,
 )
 
 client = TestClient(app)
@@ -914,12 +917,18 @@ def test_analyze_audio_real_model_inference(tmp_path):
         )
     assert resp.status_code == 200, resp.text
     data = resp.json()
-    assert data["verdict"] in ("REAL", "SPOOF")
-    assert 0 <= data["confidence"] <= 100
+    # Never REAL automatically (see AUDIO_CONFIDENT_SPOOF_THRESHOLD) — a
+    # synthetic sine tone lands as either a confident SPOOF or UNCERTAIN.
+    assert data["verdict"] in ("SPOOF", "UNCERTAIN")
     assert data["media_type"] == "audio"
     assert data["detection_type"] is None
-    assert set(data["class_scores"].keys()) == {"bonafide", "spoof"}
-    assert abs(sum(data["class_scores"].values()) - 100) < 0.5
+    if data["verdict"] == "SPOOF":
+        assert 0 <= data["confidence"] <= 100
+        assert set(data["class_scores"].keys()) == {"bonafide", "spoof"}
+        assert abs(sum(data["class_scores"].values()) - 100) < 0.5
+    else:
+        assert data["confidence"] is None
+        assert data["class_scores"] is None
     assert data["explanation"]
     assert data["heatmap_path"] is None  # no Grad-CAM for audio
     with open(fixture, "rb") as f:
@@ -961,6 +970,49 @@ def test_analyze_audio_uncertain_hides_confidence_and_breakdown(tmp_path):
     assert "too quiet" in data["explanation"].lower()
 
 
+class _FakeAudioModel:
+    """Stands in for the real AudioSpoofCNN so predict_audio's confidence-
+    band decision can be tested at exact scores without needing a real
+    sample that happens to land there."""
+    def __init__(self, bonafide_score):
+        p1 = bonafide_score
+        p0 = 1 - p1
+        self.logits = torch.tensor([[math.log(p0), math.log(p1)]])
+
+    def __call__(self, x):
+        return self.logits
+
+
+@needs_audio_model
+def test_predict_audio_confident_spoof_at_or_below_threshold(tmp_path):
+    fixture = _make_sine_wav(tmp_path / "tone.wav")
+    score = max(AUDIO_CONFIDENT_SPOOF_THRESHOLD - 0.02, 0.001)
+    verdict, confidence, class_scores, reason = predict_audio(_FakeAudioModel(score), fixture)
+    assert verdict == "SPOOF"
+    assert confidence is not None
+    assert class_scores == {"bonafide": round(score * 100, 2), "spoof": round((1 - score) * 100, 2)}
+    assert reason is None
+
+
+@needs_audio_model
+def test_predict_audio_never_asserts_real_above_threshold(tmp_path):
+    """Scores above AUDIO_CONFIDENT_SPOOF_THRESHOLD never become a
+    confident REAL — see the threshold's doc comment for why (measured
+    ~78.5% best-case REAL precision at 50% recall, nowhere near SPOOF's
+    99.9%/88.5%): they're UNCERTAIN instead, confidence/breakdown
+    redacted, same as the quality-gate UNCERTAIN path."""
+    fixture = _make_sine_wav(tmp_path / "tone.wav")
+    score = min(AUDIO_CONFIDENT_SPOOF_THRESHOLD + 0.001, 0.99999)
+    verdict, confidence, class_scores, reason = predict_audio(_FakeAudioModel(score), fixture)
+    assert verdict == "UNCERTAIN"
+    assert confidence is None
+    assert class_scores is None
+    assert "close" in reason.lower()
+    explanation = build_audio_explanation(verdict, reason)
+    assert "not because the model's prediction was close" not in explanation
+    assert "UNCERTAIN" not in explanation
+
+
 @needs_audio_model
 def test_video_audio_track_analysis_is_populated_when_present(tmp_path):
     """extract_video_audio_analysis directly, rather than through
@@ -976,12 +1028,32 @@ def test_video_audio_track_analysis_is_populated_when_present(tmp_path):
 
     result = extract_video_audio_analysis(str(video_path))
     assert result is not None
-    assert result["verdict"] in ("REAL", "SPOOF")
-    assert set(result["class_scores"].keys()) == {"bonafide", "spoof"}
+    assert result["verdict"] in ("SPOOF", "UNCERTAIN")  # never REAL automatically
+    if result["verdict"] == "SPOOF":
+        assert set(result["class_scores"].keys()) == {"bonafide", "spoof"}
 
 
-def test_video_audio_track_analysis_is_none_when_no_audio_track():
-    assert extract_video_audio_analysis(DEEPFAKE_VIDEO if os.path.exists(DEEPFAKE_VIDEO) else __file__) is None
+def test_video_audio_track_analysis_says_so_explicitly_when_no_audio_track(tmp_path):
+    """A genuinely silent-of-audio-stream video (clip.audio is None) is a
+    different case from an unreadable file -- distinct enough to say so
+    explicitly in the UI (see NO_AUDIO in extract_video_audio_analysis),
+    not the same as the generic except-Exception None below."""
+    from moviepy import ColorClip
+
+    video_path = tmp_path / "no_audio.mp4"
+    clip = ColorClip(size=(64, 64), color=(0, 0, 0), duration=1)
+    clip.write_videofile(str(video_path), fps=10, logger=None)
+    clip.close()
+
+    result = extract_video_audio_analysis(str(video_path))
+    assert result == {"verdict": "NO_AUDIO", "confidence": None, "class_scores": None, "quality_issue": None}
+
+
+def test_video_audio_track_analysis_is_none_for_an_unreadable_file():
+    """A genuinely unreadable file is a different case from no-audio-track
+    (above) -- stays silent (None), since we don't actually know whether
+    audio exists, unlike the explicit NO_AUDIO case."""
+    assert extract_video_audio_analysis(__file__) is None
 
 
 @needs_audio_model
@@ -1511,6 +1583,17 @@ def test_case_id_round_trips_and_rejects_bad_input():
     assert _upload_id_from_case_id("DG-abc") is None
     assert _upload_id_from_case_id("") is None
     assert _upload_id_from_case_id(None) is None
+
+
+def test_verdict_label_relabels_only_audio_uncertain():
+    audio_uncertain = SimpleNamespace(media_type="audio", verdict="UNCERTAIN")
+    assert _verdict_label(audio_uncertain) == "INCONCLUSIVE"
+
+    audio_spoof = SimpleNamespace(media_type="audio", verdict="SPOOF")
+    assert _verdict_label(audio_spoof) == "SPOOF"
+
+    video_uncertain = SimpleNamespace(media_type="video", verdict="UNCERTAIN")
+    assert _verdict_label(video_uncertain) == "UNCERTAIN"  # unaffected -- a real quality-gate failure, not the common case
 
 
 @pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
