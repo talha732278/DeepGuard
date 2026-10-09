@@ -54,5 +54,17 @@ if (typeof Blob !== 'undefined' && typeof Blob.prototype.arrayBuffer !== 'functi
 if (!window.crypto) window.crypto = {};
 if (!window.crypto.subtle) {
   // eslint-disable-next-line global-require
-  window.crypto.subtle = require('crypto').webcrypto.subtle;
+  const nodeSubtle = require('crypto').webcrypto.subtle;
+  // Node 20's webcrypto (the version CI runs) rejects an ArrayBuffer created
+  // in jsdom's realm -- which is what the FileReader polyfill above returns
+  // -- with "2nd argument is not instance of ArrayBuffer". Re-wrap the bytes
+  // in a Node-realm Uint8Array before digesting; the hash is unchanged.
+  window.crypto.subtle = {
+    digest: (algorithm, data) => nodeSubtle.digest(
+      algorithm,
+      ArrayBuffer.isView(data)
+        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+        : new Uint8Array(data),
+    ),
+  };
 }
