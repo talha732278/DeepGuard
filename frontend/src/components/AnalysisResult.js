@@ -167,6 +167,28 @@ function AnalysisResult({ result, onResultChange, onError }) {
             </div>
           )}
 
+          {result.analysis_meta?.people?.length > 1 && (
+            <div className="people-block">
+              <div className="frame-timeline-label">
+                People in this video
+                <span className="frame-timeline-hint">each person was checked separately</span>
+              </div>
+              <ul className="people-list">
+                {result.analysis_meta.people.map((p) => (
+                  <li className="person-row" key={p.person}>
+                    <img className="person-thumb" src={heatmapUrl(p.thumbnail_path)} alt={`Person ${p.person}`} />
+                    <div className="person-info">
+                      <span className="person-name">Person {p.person}</span>
+                      <span className="person-seen">seen in {p.frames_seen} of {p.frames_sampled} sampled frames</span>
+                    </div>
+                    <div className={`verdict-badge ${badgeClass(p.verdict)}`}>{p.verdict}</div>
+                    <b className="person-confidence">{p.confidence.toFixed(1)}%</b>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {result.explanation && (
             <div className="report-detail">
               <h3>Detection Report</h3>
@@ -182,7 +204,7 @@ function AnalysisResult({ result, onResultChange, onError }) {
                       <div
                         key={i}
                         className={`timeline-seg ${timelineBucket(entry.fake_pct)} ${selectedFrame === entry ? 'selected' : ''}`}
-                        title={`${formatTimestamp(entry.time)} — ${timelineLabel(entry.fake_pct)} (${entry.fake_pct}% fake signal) — click to inspect`}
+                        title={`${formatTimestamp(entry.time)}${entry.person ? ` — Person ${entry.person}` : ''} — ${timelineLabel(entry.fake_pct)} (${entry.fake_pct}% fake signal) — click to inspect`}
                         onClick={() => entry.heatmap_path && setSelectedFrame(entry)}
                         role={entry.heatmap_path ? 'button' : undefined}
                       />

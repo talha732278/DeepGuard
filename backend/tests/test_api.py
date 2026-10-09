@@ -2075,3 +2075,98 @@ def test_confirm_verdict_accepts_faceswap_for_a_deepfake_check():
     resp = client.post(f"/my-uploads/{upload_id}/confirm", headers=headers, json={"verdict": "FACESWAP"})
     assert resp.status_code == 200, resp.text
     assert resp.json()["verdict"] == "FACESWAP"
+
+
+# --- Per-person deepfake scoring (multi-person videos) ---
+
+import json  # noqa: E402
+
+import main  # noqa: E402
+from main import analyze_deepfake, analyze_people, summarize_person, track_faces  # noqa: E402
+
+
+def test_track_faces_keeps_two_side_by_side_people_apart_across_frames():
+    left, right = (100, 100, 80, 80), (600, 100, 80, 80)
+    frames = [
+        [left, right],
+        [right, (110, 105, 80, 80)],  # order swapped and left person moved slightly
+        [(615, 98, 80, 80)],          # left person not visible in this frame
+        [(105, 100, 80, 80), (608, 102, 80, 80)],
+    ]
+    tracks = sorted(track_faces(frames), key=lambda t: frames[t[0][0]][t[0][1]][0])
+    assert len(tracks) == 2
+    assert tracks[0] == [(0, 0), (1, 1), (3, 0)]          # left person, 3 frames
+    assert tracks[1] == [(0, 1), (1, 0), (2, 0), (3, 1)]  # right person, all 4 frames
+
+
+def test_track_faces_starts_a_new_person_when_a_face_jumps_too_far():
+    frames = [[(100, 100, 80, 80)], [(100 + 80 * 3, 100, 80, 80)]]  # moved 3 face widths
+    assert len(track_faces(frames, max_move=1.5)) == 2
+
+
+def test_summarize_person_averages_frames_and_reports_suspicion():
+    # MANIPULATION_CLASSES order: deepfake, faceswap, real
+    verdict, confidence, scores, suspicion = summarize_person([[0.1, 0.7, 0.2], [0.1, 0.5, 0.4]])
+    assert verdict == "FACESWAP"
+    assert confidence == pytest.approx(60.0)
+    assert scores == {"deepfake": 10.0, "faceswap": 60.0, "real": 30.0}
+    assert suspicion == pytest.approx(0.7)
+
+
+class _BrightnessStubModel(torch.nn.Module):
+    """Stands in for the face model: bright crops look like a face swap,
+    dark crops look real. Lets analyze_people run without a checkpoint."""
+    def forward(self, x):
+        swap = (x.mean(dim=(1, 2, 3)) > 0).float()
+        return torch.stack([torch.zeros_like(swap), swap * 4, (1 - swap) * 4], dim=1)
+
+
+def _two_person_frames(n=10):
+    # Left half dark (real person), right half bright (swapped person).
+    arr = np.zeros((200, 400, 3), dtype=np.uint8)
+    arr[:, 200:] = 230
+    return [(Image.fromarray(arr), i * 0.5) for i in range(n)]
+
+
+def _stub_per_person(monkeypatch, boxes_per_frame):
+    calls = iter(boxes_per_frame)
+    monkeypatch.setattr(main, "_detect_faces", lambda img: next(calls))
+    monkeypatch.setattr(main, "face_model", _BrightnessStubModel())
+    monkeypatch.setattr(main, "face_detector", object())
+    monkeypatch.setattr(main, "assess_video_quality", lambda frames, require_face=False: None)
+    monkeypatch.setattr(main, "generate_heatmap", lambda model, img, idx, path: {
+        "heatmap_path": path, "focus_region": "center", "focus_intensity": 0.5})
+
+
+def test_analyze_people_flags_the_one_swapped_person_among_two(monkeypatch):
+    frames = _two_person_frames()
+    _stub_per_person(monkeypatch, [[(250, 50, 80, 80), (50, 50, 80, 80)]] * len(frames))
+    result = analyze_people(frames, "two_people.mp4")
+
+    assert result["verdict"] == "FACESWAP"
+    assert result["face_count"] == 2
+    people = result["people"]
+    assert [p["person"] for p in people] == [1, 2]  # numbered left to right
+    assert people[0]["verdict"] == "REAL"
+    assert people[1]["verdict"] == "FACESWAP"
+    assert people[1]["frames_seen"] == people[1]["frames_sampled"] == len(frames)
+    assert result["class_scores"] == people[1]["class_scores"]
+    assert "Person 2 was flagged" in result["explanation"]
+    assert all(e["person"] == 2 for e in result["timeline"])  # most suspicious face per frame
+    json.dumps(result)  # must be storable in the JSON columns as-is
+
+
+def test_analyze_people_returns_none_when_no_one_is_visible_often_enough(monkeypatch):
+    frames = _two_person_frames()
+    boxes = [[(50, 50, 80, 80)]] + [[] for _ in range(len(frames) - 1)]  # 1 of 10 frames
+    _stub_per_person(monkeypatch, boxes)
+    assert analyze_people(frames, "mostly_empty.mp4") is None
+
+
+def test_analyze_deepfake_is_uncertain_rather_than_crashing_with_no_models(monkeypatch):
+    for name in ("face_model", "manipulation_model", "manipulation_feature_extractor", "temporal_gru"):
+        monkeypatch.setattr(main, name, None)
+    monkeypatch.setattr(main, "assess_video_quality", lambda frames, require_face=False: None)
+    result = analyze_deepfake(_two_person_frames(), "no_models.mp4")
+    assert result["verdict"] == "UNCERTAIN"
+    assert result["confidence"] is None and result["people"] is None

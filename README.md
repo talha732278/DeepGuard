@@ -131,6 +131,8 @@ Backend deploys are automatic too: `.github/workflows/deploy-backend.yml` SSHes 
 ## Known limitations
 
 - Trained on FaceForensics++ (deepfake/face-swap) and DeepAction (AI-generated video vs. Pexels footage) — narrower and smaller than production-scale benchmarks, so expect weaker generalization to manipulation methods or generators not represented in training. This isn't hypothetical: evaluated against [DF26](https://huggingface.co/datasets/DF26/DF26), a 2026-09 benchmark of 10 modern generators (Grok Imagine, Kling 3.0, Veo 3.1, etc.), both video models score close to random chance (macro ROC-AUC ~50) — see `MODEL_CARD.md` for the full per-generator breakdown
+- Partial edits aren't detected: a real video with one AI-generated or AI-inserted object will most likely come back REAL. The AI-generated-video model only learned fully generated videos and scores whole frames; nothing locates *where* an edit is (the Grad-CAM heatmap shows where the model looked, not edited regions). Also stated on the public `/transparency` page
+- Multi-person videos: per-person deepfake scoring (every face scored separately, the video called by its most suspicious person) is built but only activates once a face-crop model is installed at `checkpoints_video_faces/` — until then the deepfake check scores whole frames and gives one verdict per video — see `MODEL_CARD.md`
 - No production deployment/hosting config yet — this is a local-dev setup
 - Full experiment history, including approaches that were tried and *not* adopted (face-cropping didn't net out as a win), is in `MODEL_CARD.md` — worth reading before trusting any single number here
 

@@ -1471,6 +1471,36 @@ a { color: inherit; text-decoration: none; }
 .metadata-map-link { color: var(--pink); }
 
 .provenance-block { margin: 16px 0; }
+
+.people-block { margin: 16px 0; }
+.people-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1.5px solid var(--line-bright);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.person-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.person-row:last-child { border-bottom: none; }
+.person-thumb {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.person-info { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.person-name { font: 700 13px/1.3 var(--sans); color: var(--ink); }
+.person-seen { font: 500 11px/1.3 var(--sans); color: var(--ink-dim); }
+.person-confidence { font: 700 13px/1 var(--sans); color: var(--ink); min-width: 48px; text-align: right; }
 .analysis-meta-block { margin: 16px 0; }
 .provenance-status.trusted { color: var(--green); font-weight: 700; }
 .provenance-status.untrusted { color: var(--amber); font-weight: 700; }

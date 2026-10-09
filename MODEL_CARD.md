@@ -280,6 +280,77 @@ diversity (Celeb-DF++ for face-swap, GenVidBench/AVGen-Bench for
 AI-generated video) — deferred to a more capable machine than this one;
 DF26 itself cannot be used for that, by license.
 
+## Known limitation: partial edits / AI-inserted objects (2026-10-09)
+
+The AI-generated-video model (`checkpoints_video_synthetic`) was trained
+only on videos generated end to end (DeepAction; AVGen-Bench is prepared
+for the next retrain), and `backend/main.py` scores each sampled frame as a
+whole and takes the median. A real video with a single AI-generated or
+AI-inserted object (local inpainting, an object composited into one region
+of a few frames) is therefore outside what it learned, and will most likely
+come back **REAL**: the edit covers a small fraction of a few frames, and no
+part of the pipeline localizes manipulated regions. The Grad-CAM heatmap
+shows where the model looked, not a segmentation of edited pixels.
+
+Detecting this would need a different kind of model (pixel-level
+manipulation localization) trained on partially-edited video, plus new UI to
+show where the edit is. That's research-scale work, out of scope for this
+project. It's stated as a limitation here, in `README.md`, and on the public
+`/transparency` page rather than left for someone to discover.
+
+## Per-person deepfake scoring for multi-person videos (2026-10-09)
+
+**The problem.** The production deepfake/face-swap path classifies whole
+frames (224px) and the temporal GRU gives one verdict per video. YuNet ran on
+every video but only its face *count* was used. With several people in the
+shot, one swapped face is a small part of each frame, so its signal is
+diluted, and even a FAKE verdict couldn't say which person.
+
+**What's built** (`analyze_people` in `backend/main.py`):
+1. Every face YuNet finds in each of the 10 sampled frames is kept, with its
+   box.
+2. `track_faces` groups faces into people across frames **by position**: a
+   face joins the nearest person last seen within 1.5 face widths.
+   - Measured on held-out Celeb-DF++ clips before choosing this: the same
+     person moved at most ~1 face width between samples, while two people
+     side by side were several widths apart.
+   - Appearance features were measured too and rejected. The face model's
+     features aren't identity embeddings: same-person cosine similarity went
+     as low as 0.41, while two different people reached 0.83.
+3. People seen in fewer than a third of sampled frames are dropped, the same
+   ratio as the face-presence gate.
+4. Each person's face crops (YuNet box + 0.3 margin, matching training) go
+   through a **face-crop** model. Softmax is averaged per person, the
+   aggregation the model was evaluated with.
+5. **The video is called by its most suspicious person** (highest
+   1 − P(real)). The verdict, confidence and class scores are that person's.
+   The explanation names who was flagged.
+6. The timeline and per-frame heatmaps follow each frame's most suspicious
+   face crop.
+7. `analysis_meta.people` stores per-person verdicts, confidence, frames
+   seen, and a thumbnail. The dashboard lists them when there are 2+ people.
+   Thumbnails stay behind login: the public `/verify` response doesn't
+   include `analysis_meta`.
+
+**Not active yet, deliberately.** It only runs when a face-crop checkpoint
+exists at `checkpoints_video_faces/best_model.pth`. Without one, the deepfake
+check is exactly the whole-frame GRU path as before. That checkpoint should
+come from the combined FaceForensics + Celeb-DF++ face-crop run, and only be
+installed if it beats whole-frame on DF26. The earlier FF++-only face-crop
+ablation hurt (deepfake→real false negatives 10→73), so this isn't assumed.
+
+**Evidence so far (Celeb-DF++ only, not production).**
+- A face-crop model trained on Celeb-DF++ alone reached 94.98% video-level
+  accuracy on the official test videos, vs 75.84% for the same videos and
+  split as whole frames. Celeb-real went 49.1% → 85.2%.
+  - Caveat: Celeb-DF's official split shares identities between train and
+    test, so both numbers are optimistic. The comparison holds; the absolute
+    level doesn't.
+- With that model, side-by-side test videos built from held-out clips
+  (a real person next to a different person's SimSwap fake) were called
+  FACESWAP with the correct person flagged, on either side of the frame.
+  Real + real stayed REAL. Tracking held each person in 9–10/10 frames.
+
 ## Compression-robustness evaluation (2026-09-22)
 
 Real-world uploads are rarely pristine — WhatsApp, Instagram, and repeated

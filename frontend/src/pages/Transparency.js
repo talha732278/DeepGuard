@@ -124,6 +124,18 @@ function Transparency() {
             </section>
           </>
         )}
+
+        <section className="transparency-section">
+          <div className="kick">Out of scope</div>
+          <h2>What DeepGuard can't detect</h2>
+          <p className="transparency-note">
+            <strong>Partial edits, such as an AI-generated object added to a real video.</strong> The
+            AI-generated-video check was trained only on videos that are generated end to end, and it
+            scores each frame as a whole. A real video with one inserted or AI-edited object will most
+            likely come back REAL — nothing in DeepGuard locates <em>where</em> in a frame an edit is,
+            and the heatmap shows where the model looked, not a map of edited regions.
+          </p>
+        </section>
       </div>
     </div>
   );

@@ -239,6 +239,16 @@ else:
     print(f"WARNING: checkpoint not found at {_temporal_gru_path} — deepfake/faceswap detection will be unavailable.")
     temporal_gru = None
 
+# Optional per-person face model: same 3-class ResNet18, but trained on
+# YuNet face crops instead of whole frames. When present, the deepfake check
+# scores every person in the video separately (see analyze_people) instead
+# of the whole frame, so one swapped face among several real people isn't
+# diluted away. Absent by default -- the whole-frame temporal GRU above
+# stays the deepfake path until this checkpoint is deliberately installed.
+FACE_MODEL_PATH = "../checkpoints_video_faces/best_model.pth"
+face_model = load_model(FACE_MODEL_PATH, 3)
+FACE_MODEL_VERSION = _model_version(FACE_MODEL_PATH)
+
 # --- Audio / voice-spoof detection ---
 # Trained on ASVspoof2019 LA (TTS + voice-conversion spoofs); class index
 # 0=spoof, 1=bonafide, matching train_audio_model.py exactly.
@@ -1024,7 +1034,203 @@ def extract_image_metadata(path):
             clean[key] = str(value)
     return clean or None
 
+# --- Per-person deepfake scoring (multi-person videos) ---
+FACE_CROP_MARGIN = 0.3  # fraction of box width/height added per side; matches training crops
+# Max distance (in face widths) a person's face center may move between two
+# consecutive sampled frames and still count as the same person. Measured on
+# held-out Celeb-DF++ clips: the same person moved at most ~1 face width
+# between samples, while two people side by side are several widths apart.
+# Position, not appearance, does the matching: the face model's features
+# aren't identity embeddings (same-person cosine similarity went as low as
+# 0.41 while two different people reached 0.83 on the same clips).
+TRACK_MAX_MOVE = 1.5
+
+
+def _detect_faces(pil_image):
+    """Every face YuNet finds in this frame, as (x, y, w, h) boxes."""
+    img = cv2.cvtColor(np.array(pil_image.convert("RGB")), cv2.COLOR_RGB2BGR)
+    height, width = img.shape[:2]
+    face_detector.setInputSize((width, height))
+    _, faces = face_detector.detect(img)
+    if faces is None:
+        return []
+    return [tuple(float(v) for v in f[:4]) for f in faces]
+
+
+def _crop_face(pil_image, box, margin=FACE_CROP_MARGIN):
+    x, y, w, h = box
+    mx, my = w * margin, h * margin
+    return pil_image.crop((max(0, x - mx), max(0, y - my),
+                           min(pil_image.width, x + w + mx), min(pil_image.height, y + h + my)))
+
+
+def track_faces(per_frame_boxes, max_move=TRACK_MAX_MOVE):
+    """Groups faces across sampled frames into people. per_frame_boxes is one
+    list of (x, y, w, h) boxes per frame. Returns a list of tracks, each a
+    list of (frame_index, box_index). Each face joins the nearest track whose
+    last-seen center is within max_move face widths (one face per track per
+    frame, closest pairs first); anything left starts a new track."""
+    tracks = []  # each: {"last": box, "dets": [(fi, bi), ...]}
+    for fi, boxes in enumerate(per_frame_boxes):
+        pairs = []
+        for ti, tr in enumerate(tracks):
+            lx, ly, lw, lh = tr["last"]
+            for bi, (x, y, w, h) in enumerate(boxes):
+                dist = np.hypot((x + w / 2) - (lx + lw / 2), (y + h / 2) - (ly + lh / 2)) / max(lw, w)
+                if dist <= max_move:
+                    pairs.append((dist, ti, bi))
+        used_t, used_b = set(), set()
+        for _, ti, bi in sorted(pairs):
+            if ti in used_t or bi in used_b:
+                continue
+            tracks[ti]["last"] = boxes[bi]
+            tracks[ti]["dets"].append((fi, bi))
+            used_t.add(ti)
+            used_b.add(bi)
+        for bi, box in enumerate(boxes):
+            if bi not in used_b:
+                tracks.append({"last": box, "dets": [(fi, bi)]})
+    return [tr["dets"] for tr in tracks]
+
+
+def summarize_person(frame_probs):
+    """frame_probs: list of per-crop softmax vectors (MANIPULATION_CLASSES
+    order) for one person. Averages them -- the same mean-softmax-over-frames
+    aggregation the face model was evaluated with -- and returns
+    (verdict, confidence_pct, class_scores, suspicion), where suspicion is
+    1 - P(real), used to pick the most suspicious person."""
+    avg = np.mean(np.asarray(frame_probs, dtype=float), axis=0)
+    top = int(avg.argmax())
+    verdict = "REAL" if MANIPULATION_CLASSES[top] == "real" else MANIPULATION_CLASSES[top].upper()
+    class_scores = {c: round(float(avg[i]) * 100, 2) for i, c in enumerate(MANIPULATION_CLASSES)}
+    suspicion = 1.0 - float(avg[MANIPULATION_CLASSES.index("real")])
+    return verdict, float(avg[top]) * 100, class_scores, suspicion
+
+
+def analyze_people(frames, filename):
+    """Deepfake / face-swap detection, one person at a time. Finds every
+    face in every sampled frame, groups faces into people by position,
+    scores each person's face crops with face_model, and calls the video by
+    its MOST suspicious person -- so a single swapped face among real people
+    is caught rather than averaged away, and the result says which person.
+    Returns None when no person is visible in enough frames to score (the
+    caller then falls back to the whole-frame path)."""
+    per_frame_boxes = [_detect_faces(f) for f, _ in frames]
+    min_frames = max(1, int(np.ceil(len(frames) * FACE_PRESENCE_MIN_RATIO)))
+    tracks = [t for t in track_faces(per_frame_boxes) if len(t) >= min_frames]
+    if not tracks:
+        return None
+    # Left-to-right numbering by where each person first appears, so
+    # "Person 1" means the same thing as reading the frame.
+    tracks.sort(key=lambda t: per_frame_boxes[t[0][0]][t[0][1]][0])
+
+    real_idx = MANIPULATION_CLASSES.index("real")
+    people = []
+    crop_probs = {}  # (frame_index, person_index) -> softmax vector
+    crops = {}
+    with torch.no_grad():
+        for pi, track in enumerate(tracks):
+            probs = []
+            for fi, bi in track:
+                crop = _crop_face(frames[fi][0], per_frame_boxes[fi][bi])
+                p = torch.softmax(face_model(transform(crop).unsqueeze(0).to(device)), dim=1)[0].cpu().numpy()
+                probs.append(p)
+                crop_probs[(fi, pi)] = p
+                crops[(fi, pi)] = crop
+            verdict, confidence, class_scores, suspicion = summarize_person(probs)
+            # Thumbnail: this person's most suspicious crop, so the face shown
+            # is the one that drove their score.
+            best_fi = max(track, key=lambda d: 1 - crop_probs[(d[0], pi)][real_idx])[0]
+            thumb_path = os.path.join(UPLOAD_DIR, f"person_{filename}_{pi + 1}.jpg")
+            crops[(best_fi, pi)].convert("RGB").save(thumb_path, quality=90)
+            people.append({
+                "person": pi + 1,
+                "verdict": verdict,
+                "confidence": round(confidence, 2),
+                "class_scores": class_scores,
+                "frames_seen": len(track),
+                "frames_sampled": len(frames),
+                "thumbnail_path": thumb_path,
+                "_suspicion": suspicion,
+            })
+
+    worst = max(people, key=lambda p: p["_suspicion"])
+    for p in people:
+        del p["_suspicion"]
+    raw_verdict = worst["verdict"]
+    quality_issue = assess_video_quality(frames, require_face=True)
+    final_verdict = "UNCERTAIN" if quality_issue else raw_verdict
+    face_count = len(people)
+
+    if quality_issue:
+        return {
+            "verdict": final_verdict, "confidence": None, "heatmap_path": None,
+            "explanation": build_explanation(final_verdict, None, quality_issue),
+            "class_scores": None, "timeline": None, "face_count": face_count, "people": None,
+        }
+
+    # Timeline + heatmaps follow the face crops: each frame's entry is its
+    # most suspicious visible face, and its heatmap is Grad-CAM on that crop.
+    # Frames where no tracked person is visible are left out of the timeline.
+    class_index = MANIPULATION_CLASSES.index("real" if raw_verdict == "REAL" else raw_verdict.lower())
+    worst_pi = worst["person"] - 1
+    timeline = []
+    heatmap_path, heatmap_info, worst_frame_score = None, None, -1.0
+    for fi, (_img, t) in enumerate(frames):
+        visible = [pi for pi in range(len(people)) if (fi, pi) in crop_probs]
+        if not visible:
+            continue
+        pi = max(visible, key=lambda k: 1 - crop_probs[(fi, k)][real_idx])
+        path = os.path.join(UPLOAD_DIR, f"heatmap_{filename}_frame{fi}.jpg")
+        info = generate_heatmap(face_model, crops[(fi, pi)], class_index, path)
+        timeline.append({"time": round(t, 1), "fake_pct": round(float(1 - crop_probs[(fi, pi)][real_idx]) * 100, 1),
+                         "heatmap_path": path, "person": pi + 1})
+        if pi == worst_pi and float(crop_probs[(fi, pi)][class_index]) > worst_frame_score:
+            worst_frame_score = float(crop_probs[(fi, pi)][class_index])
+            heatmap_path, heatmap_info = path, info
+
+    explanation = build_explanation(final_verdict, heatmap_info, quality_issue)
+    if len(people) > 1:
+        flagged = [p["person"] for p in people if p["verdict"] != "REAL"]
+        if flagged:
+            who = ", ".join(f"Person {n}" for n in flagged)
+            explanation += (f" {len(people)} people were analyzed separately; {who} "
+                            f"{'was' if len(flagged) == 1 else 'were'} flagged, and the overall verdict "
+                            f"follows the most suspicious person (Person {worst['person']}).")
+        else:
+            explanation += f" {len(people)} people were analyzed separately, and none was flagged."
+
+    return {
+        "verdict": final_verdict,
+        "confidence": worst["confidence"],
+        "heatmap_path": heatmap_path,
+        "explanation": explanation,
+        "class_scores": worst["class_scores"],
+        "timeline": timeline,
+        "face_count": face_count,
+        "people": people,
+    }
+
+
 def analyze_deepfake(frames, filename):
+    """Per-person scoring when the face model is installed (and at least one
+    person is visible often enough to score); otherwise the whole-frame
+    temporal GRU below."""
+    if face_model is not None and face_detector is not None:
+        result = analyze_people(frames, filename)
+        if result is not None:
+            return result
+    if manipulation_model is None or manipulation_feature_extractor is None or temporal_gru is None:
+        quality_issue = assess_video_quality(frames, require_face=True) or "no face visible often enough to analyze"
+        return {
+            "verdict": "UNCERTAIN", "confidence": None, "heatmap_path": None,
+            "explanation": build_explanation("UNCERTAIN", None, quality_issue),
+            "class_scores": None, "timeline": None, "face_count": 0, "people": None,
+        }
+    return analyze_deepfake_whole_frame(frames, filename)
+
+
+def analyze_deepfake_whole_frame(frames, filename):
     """Deepfake / face-swap detection: verdict comes from the temporal GRU
     (Phase 2) over the manipulation CNN's per-frame features; the CNN's own
     per-frame scores are kept only to choose which frame gets the heatmap."""
@@ -1514,7 +1720,9 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
                    "Please upload an MP4, MOV, AVI, or WEBM video.",
         )
 
-    if detection_type == "deepfake" and (manipulation_model is None or manipulation_feature_extractor is None or temporal_gru is None):
+    whole_frame_ready = not (manipulation_model is None or manipulation_feature_extractor is None or temporal_gru is None)
+    per_person_ready = face_model is not None and face_detector is not None
+    if detection_type == "deepfake" and not (whole_frame_ready or per_person_ready):
         raise HTTPException(status_code=503, detail="The deepfake/face-swap detection model is not available on this server.")
     if detection_type == "ai_generated" and synthetic_model is None:
         raise HTTPException(status_code=503, detail="The AI-generated-video detection model is not available on this server.")
@@ -1537,13 +1745,20 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
     provenance = extract_c2pa_provenance(file_path)
     review_status = compute_review_status(results["verdict"])
     audio_analysis = extract_video_audio_analysis(file_path)
+    per_person = results.get("people") is not None
+    if detection_type != "deepfake":
+        model_version = SYNTHETIC_MODEL_VERSION
+    else:
+        model_version = FACE_MODEL_VERSION if per_person else MANIPULATION_MODEL_VERSION
     analysis_meta = {
-        "model_version": MANIPULATION_MODEL_VERSION if detection_type == "deepfake" else SYNTHETIC_MODEL_VERSION,
+        "model_version": model_version,
         "duration_seconds": round(time.monotonic() - started_at, 2),
         "file_size_bytes": os.path.getsize(file_path),
         "face_count": results.get("face_count"),  # only set for the deepfake/face-swap check
         "compression": assess_video_compression(file_path, video_metadata),
     }
+    if per_person:
+        analysis_meta["people"] = results["people"]  # per-person verdicts, deepfake check only
 
     record = models.Upload(
         user_id=current_user.id, file_path=file_path, media_type="video",

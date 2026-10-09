@@ -275,3 +275,58 @@ test('Analyze Anyway on a duplicate video prompt proceeds with the real analysis
   expect(await screen.findByText('DEEPFAKE', { selector: '.verdict-badge' })).toBeInTheDocument();
   expect(analyzeVideo).toHaveBeenCalledTimes(1);
 });
+
+test('a deepfake scan with several people lists each person with their own verdict', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 21, media_type: 'video', detection_type: 'deepfake', verdict: 'FACESWAP', confidence: 63.9,
+      class_scores: { deepfake: 24.1, faceswap: 63.9, real: 12.0 }, heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: '2 people were analyzed separately; Person 2 was flagged.',
+      analysis_meta: {
+        face_count: 2,
+        people: [
+          { person: 1, verdict: 'REAL', confidence: 90.5, frames_seen: 10, frames_sampled: 10, thumbnail_path: 'uploads/person_clip.mp4_1.jpg' },
+          { person: 2, verdict: 'FACESWAP', confidence: 63.9, frames_seen: 9, frames_sampled: 10, thumbnail_path: 'uploads/person_clip.mp4_2.jpg' },
+        ],
+      },
+    },
+  });
+
+  renderVideoCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('People in this video');
+  const rows = document.querySelectorAll('.person-row');
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toHaveTextContent('Person 1');
+  expect(rows[0]).toHaveTextContent('REAL');
+  expect(rows[0]).toHaveTextContent('90.5%');
+  expect(rows[1]).toHaveTextContent('Person 2');
+  expect(rows[1]).toHaveTextContent('FACESWAP');
+  expect(rows[1]).toHaveTextContent('seen in 9 of 10 sampled frames');
+  expect(screen.getByAltText('Person 2')).toHaveAttribute('src', expect.stringMatching(/\/uploads\/person_clip\.mp4_2\.jpg$/));
+});
+
+test('a deepfake scan with a single person shows no separate people list', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 22, media_type: 'video', detection_type: 'deepfake', verdict: 'REAL', confidence: 91.0,
+      class_scores: { deepfake: 5.0, faceswap: 4.0, real: 91.0 }, heatmap_path: 'uploads/heatmap_test.jpg',
+      explanation: 'Test explanation.',
+      analysis_meta: {
+        face_count: 1,
+        people: [{ person: 1, verdict: 'REAL', confidence: 91.0, frames_seen: 10, frames_sampled: 10, thumbnail_path: 'uploads/p.jpg' }],
+      },
+    },
+  });
+
+  renderVideoCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+
+  await screen.findByText('REAL', { selector: '.verdict-badge' });
+  expect(screen.queryByText('People in this video')).not.toBeInTheDocument();
+});
