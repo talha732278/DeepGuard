@@ -13,6 +13,11 @@ video_frames_synthetic/
 video_frames_synthetic_clean/
 video_frames_v2_clean/
 video_frames_v2_clean_faces/
+video_frames_celebdfpp/
+checkpoints_video_celebdfpp_check/
+video_frames_celebdfpp_faces/
+checkpoints_video_celebdfpp_faces_check/
+video_frames_avgen/
 test_extract_output/
 audio_datasets/
 

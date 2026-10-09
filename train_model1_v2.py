@@ -3,10 +3,13 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 from torchvision import datasets, transforms, models
 import os
+import sys
 
 def main():
-    DATA_DIR = "video_frames_v2_clean"
-    CHECKPOINT_DIR = "checkpoints_video_v2"
+    # Optional: train_model1_v2.py [DATA_DIR] [CHECKPOINT_DIR]
+    # (defaults are the production FaceForensics setup)
+    DATA_DIR = sys.argv[1] if len(sys.argv) > 1 else "video_frames_v2_clean"
+    CHECKPOINT_DIR = sys.argv[2] if len(sys.argv) > 2 else "checkpoints_video_v2"
     os.makedirs(CHECKPOINT_DIR, exist_ok=True)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
