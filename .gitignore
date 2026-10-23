@@ -18,6 +18,7 @@ checkpoints_video_celebdfpp_check/
 video_frames_celebdfpp_faces/
 checkpoints_video_celebdfpp_faces_check/
 video_frames_avgen/
+video_frames_genvidbench/
 test_extract_output/
 audio_datasets/
 
@@ -34,6 +35,10 @@ checkpoints_video_v2_temporal/
 checkpoints_landmark_gru/
 checkpoints_landmark_raw_gru/
 checkpoints_audio/
+checkpoints_video_faces/
+checkpoints_video_synthetic_v2/
+checkpoints_video_combo_faces/
+checkpoints_video_combo_whole/
 
 # Ensemble-experiment feature caches (regenerable — see MODEL_CARD.md's
 # "Ensemble/multi-signal detection — explored, not adopted" section)
@@ -62,6 +67,12 @@ df26_eval_progress.jsonl
 df26_eval.log
 compression_eval_results.json
 train_image_model_30k.log
+train_synthetic_v2.log
+train_combo_faces.log
+train_combo_whole.log
+df26_synthetic_v2.log
+deepfake_combo_eval.log
+blur_calibration.log
 
 # Python
 __pycache__/

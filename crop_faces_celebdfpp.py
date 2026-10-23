@@ -8,16 +8,20 @@ ships for its face-presence gate -- rather than the MTCNN used by the older
 crop_faces_manipulation.py, because YuNet is what inference would use if
 face crops are adopted. Same 0.3 margin as that script. Frames with no face
 detected are skipped (and counted).
+
+Usage: python crop_faces_celebdfpp.py [SRC] [DST]  (any folder with the same
+{split}/{real,deepfake,faceswap}/<video>/ layout, e.g. video_frames_v2_clean)
 """
 import os
 import random
 import shutil
+import sys
 from concurrent.futures import ProcessPoolExecutor
 
 import cv2
 
-SRC = "video_frames_celebdfpp"
-DST = "video_frames_celebdfpp_faces"
+SRC = sys.argv[1] if len(sys.argv) > 1 else "video_frames_celebdfpp"
+DST = sys.argv[2] if len(sys.argv) > 2 else "video_frames_celebdfpp_faces"
 YUNET = os.path.join("backend", "data", "face_detection_yunet_2023mar.onnx")
 CLASSES = ["real", "deepfake", "faceswap"]
 MARGIN = 0.3  # fraction of box width/height added on each side

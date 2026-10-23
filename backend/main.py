@@ -458,6 +458,16 @@ transform = transforms.Compose([
     transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
 ])
 
+def center_square(pil_image):
+    """Center square crop on the short side. The AI-generated-video model
+    (train_synthetic_video_v2.py) was trained on square crops so that 16:9
+    real footage and square generator output aren't told apart by
+    aspect-ratio distortion; its inputs must be cropped the same way here."""
+    w, h = pil_image.size
+    side = min(w, h)
+    x, y = (w - side) // 2, (h - side) // 2
+    return pil_image.crop((x, y, x + side, y + side))
+
 MANIPULATION_CLASSES = ["deepfake", "faceswap", "real"]
 
 # UNCERTAIN is reserved for content the model genuinely couldn't get a
@@ -467,13 +477,17 @@ MANIPULATION_CLASSES = ["deepfake", "faceswap", "real"]
 # confidence is close to a coin flip, so a shaky guess isn't hidden behind
 # a hedge; it's shown plainly, backed by the confidence % already on screen.
 #
-# Thresholds calibrated against real data in this repo, not guessed: a
-# sharp in-repo sample image scores ~650 on Laplacian-variance blur, real
-# FaceForensics video frames score ~190-460, and even mild Gaussian blur
-# (radius 3px) collapses that to ~3 — so 80 sits with a wide safety margin
-# on both sides. A solid/blank frame has ~0 pixel standard deviation, while
-# every real sample checked here sits at 30+.
-BLUR_VARIANCE_THRESHOLD = 80.0
+# Thresholds calibrated against real data in this repo, not guessed. Blur
+# was re-measured on 2026-10-23 with calibrate_blur_threshold.py
+# (blur_calibration.json): the old value of 80 flagged 69% of real DF26 web
+# clips and 61% of DF26 fakes as "too blurry" (their median per-clip
+# Laplacian variance is only ~47-53; FF++ ~221). After a Gaussian blur of
+# radius 3px, 95% of clips in every dataset score <= 5.3 and 100% are
+# flagged at 10, while at 10 only 4-7% of the unblurred clips are. The same
+# threshold gates image uploads; a radius-3 blurred image scores ~3. A
+# solid/blank frame has ~0 pixel standard deviation, while every real
+# sample checked here sits at 30+.
+BLUR_VARIANCE_THRESHOLD = 10.0
 MIN_DIMENSION_PX = 64
 FLAT_STD_THRESHOLD = 8.0
 # The deepfake/face-swap model was trained only on human face-swap videos —
@@ -1329,7 +1343,7 @@ def analyze_ai_generated_video(frames, filename):
     timeline = []
     with torch.no_grad():
         for f, t in frames:
-            tensor = transform(f).unsqueeze(0).to(device)
+            tensor = transform(center_square(f)).unsqueeze(0).to(device)
             probs = torch.softmax(synthetic_model(tensor), dim=1)[0]
             synth_scores.append(probs[0].item())
             timeline.append({"time": round(t, 1), "fake_pct": round(probs[0].item() * 100, 1)})
@@ -1364,7 +1378,7 @@ def analyze_ai_generated_video(frames, filename):
     frame_heatmap_paths = []
     for i, (frame_img, _t) in enumerate(frames):
         frame_heatmap_path = os.path.join(UPLOAD_DIR, f"heatmap_{filename}_frame{i}.jpg")
-        info = generate_heatmap(synthetic_model, frame_img, class_index, frame_heatmap_path)
+        info = generate_heatmap(synthetic_model, center_square(frame_img), class_index, frame_heatmap_path)
         frame_heatmap_paths.append(frame_heatmap_path)
         if i == worst_idx:
             heatmap_info = info

@@ -1,5 +1,5 @@
 {
-  "eval_date": "2026-09-15",
+  "eval_date": "2026-10-23",
   "in_distribution": {
     "image_model": {
       "label": "AI-generated image detector",
@@ -8,97 +8,99 @@
       "n": 6000,
       "status": "CLEAN"
     },
-    "manipulation_frame_level": {
-      "label": "Deepfake/face-swap (frame-level CNN baseline)",
-      "accuracy_pct": 90.73,
-      "roc_auc": 0.9742,
-      "n": 1500,
+    "manipulation_faces": {
+      "label": "Deepfake/face-swap (face crops, scored per person)",
+      "accuracy_pct": 94.04,
+      "metric": "video-level, 3-class, FF++ + Celeb-DF++ val",
+      "n": 738,
       "status": "CLEAN"
     },
     "manipulation_temporal_gru": {
-      "label": "Deepfake/face-swap (temporal GRU, adopted in production)",
+      "label": "Deepfake/face-swap whole-frame GRU (fallback when no face is tracked; FF++ val only)",
       "accuracy_pct": 93.5,
       "roc_auc": 0.9881,
       "n": 200,
-      "status": "CLEAN"
+      "status": "CLEAN",
+      "metric": "video-level, FF++ val only; 50.95% on the combined FF++ + Celeb-DF++ val"
     },
     "synthetic_model": {
       "label": "AI-generated video detector",
-      "accuracy_pct": 96.75,
-      "roc_auc": 0.9972,
-      "n": 400,
+      "accuracy_pct": 94.29,
+      "metric": "video-level balanced, GenVidBench + AVGen-Bench + DeepAction + real footage val",
+      "n": 15769,
       "status": "CLEAN"
     }
   },
   "df26_cross_generator": {
-    "description": "DF26 (arXiv:2609.07369) is a benchmark of talking-head clips from 10 generators released 2026-09, none represented in either video model's training data. Its license is evaluation-only -- these models were never trained on DF26, only measured against it.",
+    "description": "DF26 (arXiv:2609.07369) is a benchmark of talking-head clips from 10 generators released 2026-09. Its license is evaluation-only -- these models were never trained on DF26, only measured against it. Since the 2026-10 retrain, the AI-generated-video model's training data (AVGen-Bench) includes other versions of some DF26 generator families (Veo 3.1, Wan 2.6, LTX-2.3, Kling 2.6), so DF26 is no longer fully unseen for those; Grok Imagine and HunyuanVideo still are. DF26's fakes are fully AI-generated videos, not face swaps, so the deepfake/face-swap model is not expected to catch them -- its table is shown for completeness.",
     "models": {
       "deepfake_faceswap": {
-        "label": "Deepfake/face-swap model (temporal GRU)",
+        "label": "Deepfake/face-swap model (face crops, per person)",
         "per_generator": {
           "Grok_Imagine": {
             "n_real": 271,
             "n_fake": 199,
-            "accuracy_pct": 50.43,
-            "roc_auc_pct": 39.49
+            "accuracy_pct": 57.23,
+            "roc_auc_pct": 62.1
           },
           "HunyuanVideo_1.5_14b_i2v": {
             "n_real": 271,
             "n_fake": 271,
-            "accuracy_pct": 47.05,
-            "roc_auc_pct": 46.92
+            "accuracy_pct": 48.89,
+            "roc_auc_pct": 39.51
           },
           "HunyuanVideo_1.5_14b_t2v": {
             "n_real": 271,
             "n_fake": 271,
-            "accuracy_pct": 47.42,
-            "roc_auc_pct": 47.82
+            "accuracy_pct": 48.52,
+            "roc_auc_pct": 40.46
           },
           "Kling_3.0": {
             "n_real": 271,
             "n_fake": 198,
-            "accuracy_pct": 60.77,
-            "roc_auc_pct": 64.09
+            "accuracy_pct": 58.64,
+            "roc_auc_pct": 52.89
           },
           "LTX_2.3_distilled_i2v": {
             "n_real": 271,
             "n_fake": 271,
-            "accuracy_pct": 54.43,
-            "roc_auc_pct": 59.84
+            "accuracy_pct": 50.0,
+            "roc_auc_pct": 53.67
           },
           "LTX_2.3_distilled_t2v": {
             "n_real": 271,
             "n_fake": 271,
-            "accuracy_pct": 46.86,
-            "roc_auc_pct": 41.78
+            "accuracy_pct": 49.45,
+            "roc_auc_pct": 36.7
           },
           "Veo_3.1": {
             "n_real": 271,
             "n_fake": 200,
-            "accuracy_pct": 47.35,
-            "roc_auc_pct": 35.91
+            "accuracy_pct": 55.84,
+            "roc_auc_pct": 29.07
           },
           "Wan_2.2_14b_i2v": {
             "n_real": 271,
             "n_fake": 271,
-            "accuracy_pct": 50.92,
-            "roc_auc_pct": 52.59
+            "accuracy_pct": 49.82,
+            "roc_auc_pct": 53.33
           },
           "Wan_2.2_14b_t2v": {
             "n_real": 271,
             "n_fake": 271,
-            "accuracy_pct": 57.56,
-            "roc_auc_pct": 64.44
+            "accuracy_pct": 50.37,
+            "roc_auc_pct": 56.91
           },
           "Wan_2.6": {
             "n_real": 271,
             "n_fake": 197,
-            "accuracy_pct": 50.64,
-            "roc_auc_pct": 45.72
+            "accuracy_pct": 56.62,
+            "roc_auc_pct": 42.24
           }
         },
-        "macro_avg_accuracy_pct": 51.34,
-        "macro_avg_roc_auc_pct": 49.86
+        "macro_avg_accuracy_pct": 52.54,
+        "macro_avg_roc_auc_pct": 46.69,
+        "real_passed_pct": 96.3
       },
       "ai_generated_video": {
         "label": "AI-generated-video model",
@@ -106,66 +108,67 @@
           "Grok_Imagine": {
             "n_real": 271,
             "n_fake": 199,
-            "accuracy_pct": 44.89,
-            "roc_auc_pct": 34.6
+            "accuracy_pct": 89.36,
+            "roc_auc_pct": 96.41
           },
           "HunyuanVideo_1.5_14b_i2v": {
             "n_real": 271,
             "n_fake": 271,
-            "accuracy_pct": 47.05,
-            "roc_auc_pct": 45.17
+            "accuracy_pct": 49.08,
+            "roc_auc_pct": 49.78
           },
           "HunyuanVideo_1.5_14b_t2v": {
             "n_real": 271,
             "n_fake": 271,
-            "accuracy_pct": 62.36,
-            "roc_auc_pct": 66.17
+            "accuracy_pct": 73.8,
+            "roc_auc_pct": 87.58
           },
           "Kling_3.0": {
             "n_real": 271,
             "n_fake": 198,
-            "accuracy_pct": 43.71,
-            "roc_auc_pct": 28.54
+            "accuracy_pct": 75.27,
+            "roc_auc_pct": 88.48
           },
           "LTX_2.3_distilled_i2v": {
             "n_real": 271,
             "n_fake": 271,
-            "accuracy_pct": 53.69,
-            "roc_auc_pct": 57.25
+            "accuracy_pct": 48.71,
+            "roc_auc_pct": 48.61
           },
           "LTX_2.3_distilled_t2v": {
             "n_real": 271,
             "n_fake": 271,
-            "accuracy_pct": 56.27,
-            "roc_auc_pct": 60.1
+            "accuracy_pct": 63.28,
+            "roc_auc_pct": 76.12
           },
           "Veo_3.1": {
             "n_real": 271,
             "n_fake": 200,
-            "accuracy_pct": 50.11,
-            "roc_auc_pct": 46.32
+            "accuracy_pct": 85.77,
+            "roc_auc_pct": 93.32
           },
           "Wan_2.2_14b_i2v": {
             "n_real": 271,
             "n_fake": 271,
-            "accuracy_pct": 55.35,
-            "roc_auc_pct": 57.09
+            "accuracy_pct": 47.97,
+            "roc_auc_pct": 42.8
           },
           "Wan_2.2_14b_t2v": {
             "n_real": 271,
             "n_fake": 271,
-            "accuracy_pct": 52.95,
-            "roc_auc_pct": 56.99
+            "accuracy_pct": 63.47,
+            "roc_auc_pct": 72.7
           },
           "Wan_2.6": {
             "n_real": 271,
             "n_fake": 197,
-            "accuracy_pct": 60.47,
-            "roc_auc_pct": 64.38
+            "accuracy_pct": 80.13,
+            "roc_auc_pct": 89.92
           }
         },
-        "macro_avg_accuracy_pct": 52.69,
-        "macro_avg_roc_auc_pct": 51.66
+        "macro_avg_accuracy_pct": 67.68,
+        "macro_avg_roc_auc_pct": 74.57,
+        "real_passed_pct": 92.99
       }
     }
   }

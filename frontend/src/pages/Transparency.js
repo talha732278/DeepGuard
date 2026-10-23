@@ -98,7 +98,10 @@ function Transparency() {
                   <div className="transparency-card" key={m.label}>
                     <div className="transparency-card-label">{m.label}</div>
                     <div className="transparency-card-value">{pct(m.accuracy_pct)}</div>
-                    <div className="transparency-card-sub">ROC-AUC {m.roc_auc} · n={m.n}</div>
+                    <div className="transparency-card-sub">
+                      {m.roc_auc != null && <>ROC-AUC {m.roc_auc} · </>}n={m.n.toLocaleString()}
+                    </div>
+                    {m.metric && <div className="transparency-card-sub">{m.metric}</div>}
                   </div>
                 ))}
               </div>
@@ -106,7 +109,7 @@ function Transparency() {
 
             <section className="transparency-section">
               <div className="kick">Cross-generator generalization</div>
-              <h2>DF26: unseen modern generators</h2>
+              <h2>DF26: modern generators, never trained on</h2>
               <p className="transparency-note">{data.df26_cross_generator.description}</p>
               <GeneratorTable
                 title={data.df26_cross_generator.models.deepfake_faceswap.label}
@@ -118,8 +121,10 @@ function Transparency() {
               />
               <p className="transparency-note">
                 ROC-AUC ≈ 50 is random chance. Rows below 50 mean the model's ranking is
-                <em> worse</em> than a coin flip on that generator. This is why we're expanding
-                training data for the video models rather than claiming these numbers are fine.
+                <em> worse</em> than a coin flip on that generator. After the 2026-10 retrain the
+                AI-generated-video model is well above chance on most generators, but still near
+                chance on the image-to-video ("i2v") ones: those start from a real photo, and almost
+                all of its training data is text-to-video.
               </p>
             </section>
           </>

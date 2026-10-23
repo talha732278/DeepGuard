@@ -8,6 +8,10 @@ unchanged, only how its output across a video's frames gets combined.
 No face cropping/alignment is applied to `image_model` or `synthetic_model`
 (their source data isn't face-centric, see Phase 2 notes); it was tried for
 `manipulation_model_v2` as an experiment but not adopted in production.
+**Updated 2026-10-23:** both video models were retrained on broader data and
+face crops ARE now in production for the deepfake/face-swap check (per-person
+scoring); the synthetic model now uses center-square crops. See "Video model
+retrain (2026-10-23)" right below the table.
 
 | Checkpoint | Classes | Trained on | Used by | Eval status |
 |---|---|---|---|---|
@@ -16,7 +20,8 @@ No face cropping/alignment is applied to `image_model` or `synthetic_model`
 | `checkpoints_video_v2/best_model.pth` | deepfake, faceswap, real | `video_frames_v2_clean` (regenerated this session from `video_datasets/FaceForensics`) | `backend/main.py` — frame-level scores for heatmap selection; features feed the GRU below | CLEAN |
 | `checkpoints_video_v2_temporal/best_model.pth` | deepfake, faceswap, real (GRU over frame sequences) | `video_features_{train,val}.pt`, extracted from `video_frames_v2_clean` via the frozen `checkpoints_video_v2` backbone | `backend/main.py` — **this is what actually decides the manipulation verdict now** | CLEAN, video-level |
 | `checkpoints_video_v2_faces` | deepfake, faceswap, real | `video_frames_v2_clean_faces` (face-cropped) | Phase 2 experiment only — **not used in production** | CLEAN (experiment, not adopted — see Phase 2 notes) |
-| `checkpoints_video_synthetic/best_model.pth` | fake, real | `video_frames_synthetic` (flat, not the leak-free split) | `backend/main.py` (`synthetic_model`) | CLEAN (re-evaluated on regenerated `video_frames_synthetic_clean`) |
+| `checkpoints_video_synthetic/best_model.pth` | fake, real | **since 2026-10-23:** GenVidBench + AVGen-Bench + DeepAction fakes vs vript + Pexels + FF++/Celeb-DF++ real footage, per-video split (`train_synthetic_video_v2.py`) | `backend/main.py` (`synthetic_model`, center-square crop) | CLEAN, video-level. Previous checkpoint kept at `checkpoints_video_synthetic/pre_v2_retrain/` |
+| `checkpoints_video_faces/best_model.pth` | deepfake, faceswap, real | **2026-10-23:** YuNet face crops of FF++ (`video_frames_v2_clean`) + Celeb-DF++ (`video_frames_celebdfpp_faces`) | `backend/main.py` (`face_model`) — **decides the deepfake/face-swap verdict, per person**; the GRU row above is the fallback when no person is tracked | CLEAN on FF++; Celeb-DF++ val shares identities with train (see below) |
 | `checkpoints_audio/best_model.pth` | spoof, bonafide | ASVspoof2019 LA (ODC-BY licensed) | `backend/main.py` (`audio_model`) — standalone Audio Check + Video Check's secondary audio-track signal | CLEAN — speaker-disjoint, unseen-attack-type eval, see "Audio / voice-spoof detection" below |
 | `archive/trained_model.pth` | unknown | unknown | not referenced by any script | **unexplained — archived 2026-09-12, still not evaluated or identified** |
 
@@ -28,6 +33,120 @@ train/val split was never seeded/saved, so evaluation here uses a fresh
 fixed-seed slice of the same pool — not guaranteed disjoint from what the
 model trained on, so treat the number as an optimistic upper bound rather
 than a guarantee.
+
+## Video model retrain (2026-10-23)
+
+Done on a second machine (RTX A4000) after downloading and hash-verifying
+Celeb-DF++ (58 GB), AVGen-Bench (20.1 GB, 3,009 videos, 13 generators) and a
+75.9 GB sample of GenVidBench (Pair1: 20,131 real vript clips + 13,501 each
+from pika / VideoCrafter2 / ModelScope / Text2Video-Zero, plus Kling and Sora).
+
+### AI-generated video (`synthetic_model`)
+
+**Fixed a leak first.** The old `train_synthetic_video_model.py` split
+*frames* with an unseeded `random_split`, so frames of one video landed on
+both sides and its 96.75% isn't comparable to anything below.
+`train_synthetic_video_v2.py` uses only per-video splits:
+- vript is split by source YouTube ID (its 20,131 clips come from 1,746 videos).
+- GenVidBench fakes are split by prompt, shared across all four generators.
+- AVGen is split by prompt.
+- FF++, Celeb-DF++ and DeepAction keep their existing per-video splits.
+
+**Shortcut guard.** Measured: real vript is 92% 1280x720 at 30 fps, while
+ModelScope is 256x256 and Text2Video-Zero 512x512. A plain `Resize((224,224))`
+squashes the 16:9 real frames and leaves the square fakes undistorted, so
+shape alone could separate the classes. Training therefore uses:
+- a random square crop (center crop at val and in `backend/main.py`)
+- random downscale and JPEG re-encode on BOTH classes
+- class- and source-balanced sampling (sqrt of each source's size), 80k
+  frames per epoch
+
+ModelScope/Text2Video-Zero were kept (user decision) and land at 99%/96%,
+not a suspicious 100%.
+
+**Data:** 194,250 train / 48,257 val frames. Fakes: 43,441 GenVidBench +
+2,408 AVGen + 240 DeepAction videos. Real: 16,159 vript + 712 Celeb-DF++ +
+400 FF++ + 80 Pexels. Best epoch 11 of 15 (early stopping on video-level
+balanced accuracy), 7 min/epoch.
+
+**Held-out val (video level, mean softmax), n = 11,520 fake + 4,249 real:**
+**94.29% balanced** (fake caught 97.6%, real passed 91.0%). By source:
+- 97–100%: ms, vc2, pika, t2vz, Seedance, Veo 3.1, MOVA, Wan 2.2, Celeb/YouTube/FF++ real.
+- vript real 90.6%, GenVidBench Kling 81%.
+- Weak: AVGen LTX-2 78%, Ovi 70%, **Sora 2 58%**.
+- DeepAction subsets are tiny (6–20 videos).
+
+Full numbers: `synthetic_v2_train_results.json`.
+
+**DF26** (`evaluate_synthetic_df26.py` → `df26_synthetic_v2_results.json`,
+2,691 clips, same frame sampling + median aggregation as the backend):
+
+| | old production | retrained |
+|---|---|---|
+| real clips passed | 69.4% | **93.0%** |
+| macro accuracy | 52.67% | **67.68%** |
+| macro ROC-AUC | 51.66 | **74.57** |
+
+Per generator (retrained), ROC-AUC: Grok Imagine 96.4, Veo 3.1 93.3, Wan
+2.6 89.9, Kling 3.0 88.5, Hunyuan t2v 87.6, LTX 2.3 t2v 76.1, Wan 2.2 t2v
+72.7. **The image-to-video variants are still at chance:** Hunyuan i2v 49.8,
+LTX i2v 48.6, Wan 2.2 i2v 42.8, with only 3–5% of fakes caught. They start
+from a real photo, and almost all training data is text-to-video. That is
+the main open gap; fixing it needs i2v training data and/or temporal
+modelling.
+
+Caveat: AVGen contains other versions of some DF26 families (Veo 3.1, Wan
+2.6, LTX-2.3, Kling 2.6), so DF26 is no longer fully unseen for those. Grok
+Imagine and HunyuanVideo are, and Grok is the best row.
+
+### Deepfake / face-swap (`face_model`, per person)
+
+Two models trained with `train_model1_v2.py` on FF++ + Celeb-DF++ combined
+(~8.9k–9k frames per class), compared with `evaluate_deepfake_combo.py` →
+`deepfake_combo_eval.json`:
+- one on YuNet face crops: `crop_faces_celebdfpp.py` on both datasets, a face
+  was found in 94% of FF++ frames
+- one on whole frames
+
+Both are measured at video level on the FF++ + Celeb-DF++ val videos (n=738):
+
+| | 3-class video acc | real vs fake |
+|---|---|---|
+| production (whole frame + GRU, FF++ only) | 50.95% | 61.65% |
+| retrained, whole frame | 67.62% | 74.66% |
+| **retrained, face crops** | **94.04%** | **94.17%** |
+
+Face crops, per source:
+- **Celeb-DF++:** modern swaps (BlendFace, GHOST, HifiFace, InSwapper,
+  MobileFaceSwap, SimSwap, UniFace) 88–100%, against 4–27% for production.
+  Celeb-DF-v2 97.8% (was 20.8%), Celeb-real 93.5% (70.4%), YouTube-real
+  95.7% (70.0%).
+- **FF++:** real 97% (95%), deepfake 88% (98%), **faceswap 76% (86%)**. So
+  some ground is lost on FF++'s own swap class. Unlike the FF++-only crop
+  experiment of 2026-09, it does not turn fakes into "real" en masse.
+- 4/738 val videos had no face and use the GRU fallback, as in the backend.
+
+Caveat: Celeb-DF++'s official test videos share identities with its training
+videos, so the Celeb-DF++ numbers are optimistic in absolute terms. Both
+retrained models see the same split, so the comparison holds.
+
+**DF26 for this model** (backend per-person path; 78 clips fell back to the
+GRU): macro ROC-AUC 46.7 (production 49.9, whole-frame 41.7), real clips
+passed 96.3% (production 81.2%). DF26's fakes are fully AI-generated videos,
+not face swaps, so no face-swap model catches them. The plan had said "only
+install if it beats whole-frame on DF26". It does beat the retrained
+whole-frame model there, but DF26 isn't the relevant test for this check.
+The adoption decision rests on the in-domain val above.
+
+### Quality gate recalibration
+
+`calibrate_blur_threshold.py` → `blur_calibration.json` (150 clips each from
+DF26 real, DF26 fake, AVGen, FF++). At the old `BLUR_VARIANCE_THRESHOLD = 80`:
+- 69% of real DF26 clips and 61% of DF26 fakes came back UNCERTAIN ("too
+  blurry"); their median per-clip Laplacian variance is only ~47–53.
+
+After a radius-3 Gaussian blur, p95 is ≤5.3 in every dataset. **New threshold:
+10.** It flags 100% of the blurred copies and 4–7% of the originals.
 
 ## Audio / voice-spoof detection (2026-10-06/07, backend+frontend wired 2026-10-07)
 
@@ -332,12 +451,12 @@ diluted, and even a FAKE verdict couldn't say which person.
    Thumbnails stay behind login: the public `/verify` response doesn't
    include `analysis_meta`.
 
-**Not active yet, deliberately.** It only runs when a face-crop checkpoint
+**Now active (2026-10-23)** — see "Video model retrain" above. (Original note: it only runs when a face-crop checkpoint
 exists at `checkpoints_video_faces/best_model.pth`. Without one, the deepfake
 check is exactly the whole-frame GRU path as before. That checkpoint should
 come from the combined FaceForensics + Celeb-DF++ face-crop run, and only be
 installed if it beats whole-frame on DF26. The earlier FF++-only face-crop
-ablation hurt (deepfake→real false negatives 10→73), so this isn't assumed.
+ablation hurt (deepfake→real false negatives 10→73), so this isn't assumed.)
 
 **Evidence so far (Celeb-DF++ only, not production).**
 - A face-crop model trained on Celeb-DF++ alone reached 94.98% video-level

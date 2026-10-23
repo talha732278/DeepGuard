@@ -13,19 +13,19 @@ Most "AI detector" demos either run a black-box model with no visibility into ac
 | Category | Media type | Model | Measured accuracy |
 |---|---|---|---|
 | AI-generated images | Image | ResNet18 (2-class) | **91.68%**, ROC-AUC 0.974 |
-| Deepfake / face-swap | Video | ResNet18 backbone + temporal GRU (3-class) | **93.50%** video-level accuracy, ROC-AUC 0.988 |
-| AI-generated video | Video | ResNet18 (2-class) | 96.75% |
+| Deepfake / face-swap | Video | ResNet18 on YuNet face crops, scored per person (3-class); whole-frame CNN + temporal GRU as fallback when no face is tracked | **94.04%** video-level accuracy (FF++ + Celeb-DF++ val, n=738) |
+| AI-generated video | Video | ResNet18 on center-square crops (2-class) | **94.29%** video-level balanced accuracy (GenVidBench + AVGen-Bench + DeepAction + real footage val, n=15,769) |
 
 The frontend makes you pick a category explicitly — it won't guess, and it won't run a video-model check on an image (or vice versa). Uploading a file that doesn't match the selected category returns a clear error instead of a fabricated result.
 
-> All three numbers above are now CLEAN: each is measured on a held-out val set that's provably disjoint from what its model trained on (a seeded, stratified split saved to disk at training time — see `MODEL_CARD.md`). The image model's number used to be flagged "approximate" for exactly this reason; that's fixed as of the 2026-09-13 retrain. Its training set was further expanded 10k→30k images on 2026-09-15, raising accuracy to the current 91.68%.
+> All three numbers above are CLEAN: each is measured on a held-out val set that's provably disjoint from what its model trained on (split per video / per prompt / per source clip, so no video's frames land on both sides — see `MODEL_CARD.md`). The image model's training set was expanded 10k→30k images on 2026-09-15 (91.68%). Both video models were retrained on 2026-10-23 on much broader data (Celeb-DF++, AVGen-Bench, GenVidBench added). The old AI-generated-video number (96.75%) came from a frame-level random split that leaked frames of the same video into val, so it isn't comparable.
 
 ## How it works
 
 1. **Upload** — an image or video, through the React frontend
 2. **Pick a category** — which of the three detectors above should run
 3. **Real inference** — the FastAPI backend validates the file is genuinely the type it claims to be (never trusts the client), then runs the actual PyTorch model:
-   - Video verdicts for deepfake/face-swap come from a **temporal GRU** sitting on top of per-frame CNN features — it sees the whole sampled frame sequence at once, not just an average of independent per-frame guesses (this measurably beat naive averaging: 92.00% → 93.50%, see `MODEL_CARD.md`)
+   - Deepfake/face-swap videos are scored **per person**: every face is detected (YuNet), tracked across frames, and scored by a face-crop model, and the video is called by its most suspicious person — so one swapped face among real people isn't averaged away. If no person is visible often enough, the older whole-frame **temporal GRU** path is used instead
    - A **Grad-CAM heatmap** is generated on the most relevant frame, highlighting the region that most influenced the decision
    - The verdict is reported as **UNCERTAIN** only when the upload itself can't be analyzed reliably — too blurry, too small, or effectively blank — checked with real pixel statistics (Laplacian-variance edge detection, pixel-stddev flatness), not model confidence. Every other upload gets the model's real best call, shown alongside its confidence % so a shaky guess is visible rather than hidden behind a hedge
    - The **deepfake/face-swap check specifically also requires a visible face** (via `cv2.FaceDetectorYN`/YuNet) in most of its sampled frames — that model was trained only on human face-swap footage, so a video of an animal or an object gets flagged UNCERTAIN ("no face visible") instead of a meaningless confident guess. The AI-generated image/video checks aren't face-specific, so this gate doesn't apply to them — they're trained on general content and genuinely can judge a photo of, say, a bird
@@ -77,7 +77,7 @@ python -m uvicorn main:app --reload --port 8000
 
 Signup requires email verification before a new account can log in. `BREVO_API_KEY` + `BREVO_FROM_EMAIL` (see `backend/.env.example`) send the real verification email via [Brevo](https://brevo.com); without them, the backend just logs the verification link to the console instead — fine for local dev, but real signups in production need both set. `BREVO_FROM_EMAIL` must be verified as a sender in the Brevo dashboard first (no domain ownership needed, just a confirmed sender email).
 
-The backend expects trained checkpoints at `checkpoints/`, `checkpoints_video_v2/`, `checkpoints_video_v2_temporal/`, and `checkpoints_video_synthetic/` (relative to the project root) — these are gitignored (hundreds of MB, not suited to git). Without them, the server still starts, but returns a `503` on analysis endpoints instead of crashing (this is what lets CI run without them — see `MODEL_CARD.md` and `backend/tests/test_api.py`).
+The backend expects trained checkpoints at `checkpoints/`, `checkpoints_video_v2/`, `checkpoints_video_v2_temporal/`, `checkpoints_video_synthetic/`, and (for per-person deepfake scoring) `checkpoints_video_faces/` (relative to the project root) — these are gitignored (hundreds of MB, not suited to git). Without them, the server still starts, but returns a `503` on analysis endpoints instead of crashing (this is what lets CI run without them — see `MODEL_CARD.md` and `backend/tests/test_api.py`).
 
 ### 2. Frontend
 
@@ -130,14 +130,17 @@ Backend deploys are automatic too: `.github/workflows/deploy-backend.yml` SSHes 
 
 ## Known limitations
 
-- Trained on FaceForensics++ (deepfake/face-swap) and DeepAction (AI-generated video vs. Pexels footage) — narrower and smaller than production-scale benchmarks, so expect weaker generalization to manipulation methods or generators not represented in training. This isn't hypothetical: evaluated against [DF26](https://huggingface.co/datasets/DF26/DF26), a 2026-09 benchmark of 10 modern generators (Grok Imagine, Kling 3.0, Veo 3.1, etc.), both video models score close to random chance (macro ROC-AUC ~50) — see `MODEL_CARD.md` for the full per-generator breakdown
+- Generalization to unseen generators is measured, not assumed, on [DF26](https://huggingface.co/datasets/DF26/DF26) (10 generators from 2026-09, never trained on). After the 2026-10 retrain the AI-generated-video model went from coin-flip (macro ROC-AUC 51.7) to **74.6**, and passes 93% of real DF26 clips (was 69%). It is still **near chance on image-to-video generators** (Hunyuan/LTX/Wan i2v catch only 3–5% of fakes): those start from a real photo, and almost all training data is text-to-video. DF26's fakes are fully generated, not face swaps, so the deepfake/face-swap model isn't expected to catch them (it passes 96% of DF26's real clips). Full per-generator tables in `MODEL_CARD.md`
 - Partial edits aren't detected: a real video with one AI-generated or AI-inserted object will most likely come back REAL. The AI-generated-video model only learned fully generated videos and scores whole frames; nothing locates *where* an edit is (the Grad-CAM heatmap shows where the model looked, not edited regions). Also stated on the public `/transparency` page
-- Multi-person videos: per-person deepfake scoring (every face scored separately, the video called by its most suspicious person) is built but only activates once a face-crop model is installed at `checkpoints_video_faces/` — until then the deepfake check scores whole frames and gives one verdict per video — see `MODEL_CARD.md`
+- The face-crop deepfake model is weaker than the old whole-frame model on FF++'s own face-swap class (76% vs 86% video-level), while far stronger on Celeb-DF++'s modern swap methods (88–100% vs 4–27%) — see `MODEL_CARD.md`
 - No production deployment/hosting config yet — this is a local-dev setup
-- Full experiment history, including approaches that were tried and *not* adopted (face-cropping didn't net out as a win), is in `MODEL_CARD.md` — worth reading before trusting any single number here
+- Full experiment history, including approaches that were tried and *not* adopted, is in `MODEL_CARD.md` — worth reading before trusting any single number here (face-cropping was first tried and rejected on FF++ alone in 2026-09; with Celeb-DF++ added it became a clear win and was adopted 2026-10-23)
 
 ## Acknowledgments
 
 - [FaceForensics++](https://github.com/ondyari/FaceForensics) — deepfake/face-swap training data
 - [DeepAction](https://huggingface.co/datasets/faridlab/deepaction_v1) — AI-generated video training data
+- [Celeb-DF++](https://github.com/OUC-VAS/Celeb-DF-PP) — deepfake/face-swap training data
+- [AVGen-Bench](https://huggingface.co/datasets/microsoft/AVGen-Bench) and [GenVidBench](https://huggingface.co/datasets/jian-0/GenVidBench) — AI-generated video training data
+- [DF26](https://huggingface.co/datasets/DF26/DF26) — evaluation only (license forbids training)
 - [DeepfakeBench](https://github.com/SCLBD/DeepfakeBench) — vendored as a reference benchmark suite (not currently wired into the training pipeline)

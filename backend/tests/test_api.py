@@ -741,8 +741,13 @@ def test_analyze_video_deepfake_real_model_inference():
         expected_hash = hashlib.sha256(f.read()).hexdigest()
     assert data["file_hash"] == expected_hash
     assert isinstance(data["timeline"], list) and len(data["timeline"]) > 0
+    # With the face model installed, scoring is per person and each frame's
+    # entry also says which person it shows.
+    expected_keys = {"time", "fake_pct", "heatmap_path"}
+    if (data.get("analysis_meta") or {}).get("people"):
+        expected_keys.add("person")
     for entry in data["timeline"]:
-        assert set(entry.keys()) == {"time", "fake_pct", "heatmap_path"}
+        assert set(entry.keys()) == expected_keys
         assert entry["time"] >= 0
         assert 0 <= entry["fake_pct"] <= 100
         assert entry["heatmap_path"]  # a real per-frame heatmap, not just the one "worst" image

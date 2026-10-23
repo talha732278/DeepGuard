@@ -1,0 +1,4160 @@
+{
+ "best_epoch": 11,
+ "history": [
+  {
+   "epoch": 1,
+   "train_loss": 0.30034446268081666,
+   "train_acc": 86.9925,
+   "val": {
+    "video_balanced_acc": 91.75,
+    "video_fake_acc": 93.97,
+    "video_real_acc": 89.54,
+    "n_videos": {
+     "fake": 2322,
+     "real": 698
+    },
+    "per_source_video_acc": {
+     "AVGen-Kling_2.6": [
+      91.3,
+      46
+     ],
+     "AVGen-LTX-2": [
+      80.43,
+      46
+     ],
+     "AVGen-LTX-2.3": [
+      82.98,
+      47
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      95.74,
+      47
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      93.62,
+      47
+     ],
+     "AVGen-Ovi_11": [
+      67.39,
+      46
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      100.0,
+      46
+     ],
+     "AVGen-Seedance_2": [
+      97.92,
+      48
+     ],
+     "AVGen-Sora_2": [
+      67.44,
+      43
+     ],
+     "AVGen-Veo_3.1_fast": [
+      95.74,
+      47
+     ],
+     "AVGen-Veo_3.1_quality": [
+      95.65,
+      46
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      100.0,
+      47
+     ],
+     "AVGen-Wan_2.6": [
+      93.02,
+      43
+     ],
+     "Celeb-real": [
+      99.07,
+      108
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      11
+     ],
+     "DA-CogVideoX": [
+      57.14,
+      7
+     ],
+     "DA-Pexels": [
+      45.0,
+      20
+     ],
+     "DA-RunwayML": [
+      100.0,
+      13
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      12
+     ],
+     "DA-Veo": [
+      66.67,
+      6
+     ],
+     "DA-VideoPoet": [
+      100.0,
+      11
+     ],
+     "FF++-real": [
+      97.0,
+      100
+     ],
+     "OpenAI_Sora": [
+      100.0,
+      10
+     ],
+     "YouTube-real": [
+      98.57,
+      70
+     ],
+     "keling": [
+      88.68,
+      53
+     ],
+     "ms": [
+      97.25,
+      400
+     ],
+     "pika": [
+      95.25,
+      400
+     ],
+     "t2vz": [
+      92.0,
+      400
+     ],
+     "vc2": [
+      99.0,
+      400
+     ],
+     "vript": [
+      85.75,
+      400
+     ]
+    },
+    "per_source_frame_acc": {
+     "AVGen-Kling_2.6": [
+      88.65,
+      458
+     ],
+     "AVGen-LTX-2": [
+      80.22,
+      450
+     ],
+     "AVGen-LTX-2.3": [
+      82.55,
+      470
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      95.03,
+      463
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      92.17,
+      460
+     ],
+     "AVGen-Ovi_11": [
+      68.57,
+      455
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      98.91,
+      460
+     ],
+     "AVGen-Seedance_2": [
+      95.21,
+      480
+     ],
+     "AVGen-Sora_2": [
+      63.4,
+      429
+     ],
+     "AVGen-Veo_3.1_fast": [
+      91.49,
+      470
+     ],
+     "AVGen-Veo_3.1_quality": [
+      91.74,
+      460
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      97.16,
+      282
+     ],
+     "AVGen-Wan_2.6": [
+      89.07,
+      430
+     ],
+     "Celeb-real": [
+      99.17,
+      1080
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      22
+     ],
+     "DA-CogVideoX": [
+      57.14,
+      28
+     ],
+     "DA-Pexels": [
+      45.5,
+      200
+     ],
+     "DA-RunwayML": [
+      96.15,
+      130
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      24
+     ],
+     "DA-Veo": [
+      66.67,
+      60
+     ],
+     "DA-VideoPoet": [
+      98.48,
+      66
+     ],
+     "FF++-real": [
+      97.3,
+      1000
+     ],
+     "OpenAI_Sora": [
+      99.0,
+      100
+     ],
+     "YouTube-real": [
+      98.28,
+      699
+     ],
+     "keling": [
+      88.49,
+      530
+     ],
+     "ms": [
+      96.25,
+      800
+     ],
+     "pika": [
+      95.0,
+      800
+     ],
+     "t2vz": [
+      92.0,
+      400
+     ],
+     "vc2": [
+      99.12,
+      800
+     ],
+     "vript": [
+      84.91,
+      1988
+     ]
+    }
+   }
+  },
+  {
+   "epoch": 2,
+   "train_loss": 0.2026365109205246,
+   "train_acc": 91.71,
+   "val": {
+    "video_balanced_acc": 93.22,
+    "video_fake_acc": 91.6,
+    "video_real_acc": 94.84,
+    "n_videos": {
+     "fake": 2322,
+     "real": 698
+    },
+    "per_source_video_acc": {
+     "AVGen-Kling_2.6": [
+      84.78,
+      46
+     ],
+     "AVGen-LTX-2": [
+      76.09,
+      46
+     ],
+     "AVGen-LTX-2.3": [
+      80.85,
+      47
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      95.74,
+      47
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      93.62,
+      47
+     ],
+     "AVGen-Ovi_11": [
+      60.87,
+      46
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      95.65,
+      46
+     ],
+     "AVGen-Seedance_2": [
+      87.5,
+      48
+     ],
+     "AVGen-Sora_2": [
+      55.81,
+      43
+     ],
+     "AVGen-Veo_3.1_fast": [
+      97.87,
+      47
+     ],
+     "AVGen-Veo_3.1_quality": [
+      93.48,
+      46
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      95.74,
+      47
+     ],
+     "AVGen-Wan_2.6": [
+      90.7,
+      43
+     ],
+     "Celeb-real": [
+      100.0,
+      108
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      11
+     ],
+     "DA-CogVideoX": [
+      57.14,
+      7
+     ],
+     "DA-Pexels": [
+      90.0,
+      20
+     ],
+     "DA-RunwayML": [
+      100.0,
+      13
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      12
+     ],
+     "DA-Veo": [
+      66.67,
+      6
+     ],
+     "DA-VideoPoet": [
+      81.82,
+      11
+     ],
+     "FF++-real": [
+      100.0,
+      100
+     ],
+     "OpenAI_Sora": [
+      100.0,
+      10
+     ],
+     "YouTube-real": [
+      100.0,
+      70
+     ],
+     "keling": [
+      83.02,
+      53
+     ],
+     "ms": [
+      96.0,
+      400
+     ],
+     "pika": [
+      93.25,
+      400
+     ],
+     "t2vz": [
+      88.75,
+      400
+     ],
+     "vc2": [
+      99.0,
+      400
+     ],
+     "vript": [
+      91.5,
+      400
+     ]
+    },
+    "per_source_frame_acc": {
+     "AVGen-Kling_2.6": [
+      82.97,
+      458
+     ],
+     "AVGen-LTX-2": [
+      76.0,
+      450
+     ],
+     "AVGen-LTX-2.3": [
+      79.57,
+      470
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      93.3,
+      463
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      90.22,
+      460
+     ],
+     "AVGen-Ovi_11": [
+      62.2,
+      455
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      93.26,
+      460
+     ],
+     "AVGen-Seedance_2": [
+      85.62,
+      480
+     ],
+     "AVGen-Sora_2": [
+      56.41,
+      429
+     ],
+     "AVGen-Veo_3.1_fast": [
+      89.79,
+      470
+     ],
+     "AVGen-Veo_3.1_quality": [
+      90.65,
+      460
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      95.04,
+      282
+     ],
+     "AVGen-Wan_2.6": [
+      85.12,
+      430
+     ],
+     "Celeb-real": [
+      99.91,
+      1080
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      22
+     ],
+     "DA-CogVideoX": [
+      50.0,
+      28
+     ],
+     "DA-Pexels": [
+      84.5,
+      200
+     ],
+     "DA-RunwayML": [
+      94.62,
+      130
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      24
+     ],
+     "DA-Veo": [
+      61.67,
+      60
+     ],
+     "DA-VideoPoet": [
+      89.39,
+      66
+     ],
+     "FF++-real": [
+      100.0,
+      1000
+     ],
+     "OpenAI_Sora": [
+      96.0,
+      100
+     ],
+     "YouTube-real": [
+      99.86,
+      699
+     ],
+     "keling": [
+      82.45,
+      530
+     ],
+     "ms": [
+      94.88,
+      800
+     ],
+     "pika": [
+      93.62,
+      800
+     ],
+     "t2vz": [
+      88.75,
+      400
+     ],
+     "vc2": [
+      98.25,
+      800
+     ],
+     "vript": [
+      89.59,
+      1988
+     ]
+    }
+   }
+  },
+  {
+   "epoch": 3,
+   "train_loss": 0.17119483144283296,
+   "train_acc": 93.07,
+   "val": {
+    "video_balanced_acc": 93.45,
+    "video_fake_acc": 94.49,
+    "video_real_acc": 92.41,
+    "n_videos": {
+     "fake": 2322,
+     "real": 698
+    },
+    "per_source_video_acc": {
+     "AVGen-Kling_2.6": [
+      91.3,
+      46
+     ],
+     "AVGen-LTX-2": [
+      80.43,
+      46
+     ],
+     "AVGen-LTX-2.3": [
+      82.98,
+      47
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      93.62,
+      47
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      93.62,
+      47
+     ],
+     "AVGen-Ovi_11": [
+      73.91,
+      46
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      95.65,
+      46
+     ],
+     "AVGen-Seedance_2": [
+      91.67,
+      48
+     ],
+     "AVGen-Sora_2": [
+      72.09,
+      43
+     ],
+     "AVGen-Veo_3.1_fast": [
+      95.74,
+      47
+     ],
+     "AVGen-Veo_3.1_quality": [
+      93.48,
+      46
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      100.0,
+      47
+     ],
+     "AVGen-Wan_2.6": [
+      93.02,
+      43
+     ],
+     "Celeb-real": [
+      100.0,
+      108
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      11
+     ],
+     "DA-CogVideoX": [
+      57.14,
+      7
+     ],
+     "DA-Pexels": [
+      70.0,
+      20
+     ],
+     "DA-RunwayML": [
+      84.62,
+      13
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      12
+     ],
+     "DA-Veo": [
+      50.0,
+      6
+     ],
+     "DA-VideoPoet": [
+      90.91,
+      11
+     ],
+     "FF++-real": [
+      100.0,
+      100
+     ],
+     "OpenAI_Sora": [
+      100.0,
+      10
+     ],
+     "YouTube-real": [
+      98.57,
+      70
+     ],
+     "keling": [
+      90.57,
+      53
+     ],
+     "ms": [
+      99.0,
+      400
+     ],
+     "pika": [
+      95.75,
+      400
+     ],
+     "t2vz": [
+      94.0,
+      400
+     ],
+     "vc2": [
+      99.0,
+      400
+     ],
+     "vript": [
+      88.5,
+      400
+     ]
+    },
+    "per_source_frame_acc": {
+     "AVGen-Kling_2.6": [
+      88.43,
+      458
+     ],
+     "AVGen-LTX-2": [
+      80.22,
+      450
+     ],
+     "AVGen-LTX-2.3": [
+      82.34,
+      470
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      92.01,
+      463
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      90.0,
+      460
+     ],
+     "AVGen-Ovi_11": [
+      71.21,
+      455
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      95.87,
+      460
+     ],
+     "AVGen-Seedance_2": [
+      90.42,
+      480
+     ],
+     "AVGen-Sora_2": [
+      68.07,
+      429
+     ],
+     "AVGen-Veo_3.1_fast": [
+      91.28,
+      470
+     ],
+     "AVGen-Veo_3.1_quality": [
+      90.43,
+      460
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      95.04,
+      282
+     ],
+     "AVGen-Wan_2.6": [
+      85.58,
+      430
+     ],
+     "Celeb-real": [
+      100.0,
+      1080
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      22
+     ],
+     "DA-CogVideoX": [
+      50.0,
+      28
+     ],
+     "DA-Pexels": [
+      67.5,
+      200
+     ],
+     "DA-RunwayML": [
+      91.54,
+      130
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      24
+     ],
+     "DA-Veo": [
+      46.67,
+      60
+     ],
+     "DA-VideoPoet": [
+      86.36,
+      66
+     ],
+     "FF++-real": [
+      99.8,
+      1000
+     ],
+     "OpenAI_Sora": [
+      97.0,
+      100
+     ],
+     "YouTube-real": [
+      98.43,
+      699
+     ],
+     "keling": [
+      88.68,
+      530
+     ],
+     "ms": [
+      98.75,
+      800
+     ],
+     "pika": [
+      95.38,
+      800
+     ],
+     "t2vz": [
+      94.0,
+      400
+     ],
+     "vc2": [
+      98.88,
+      800
+     ],
+     "vript": [
+      86.22,
+      1988
+     ]
+    }
+   }
+  },
+  {
+   "epoch": 4,
+   "train_loss": 0.15080310536623,
+   "train_acc": 93.93875,
+   "val": {
+    "video_balanced_acc": 92.77,
+    "video_fake_acc": 95.43,
+    "video_real_acc": 90.11,
+    "n_videos": {
+     "fake": 2322,
+     "real": 698
+    },
+    "per_source_video_acc": {
+     "AVGen-Kling_2.6": [
+      95.65,
+      46
+     ],
+     "AVGen-LTX-2": [
+      82.61,
+      46
+     ],
+     "AVGen-LTX-2.3": [
+      93.62,
+      47
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      95.74,
+      47
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      93.62,
+      47
+     ],
+     "AVGen-Ovi_11": [
+      76.09,
+      46
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      97.83,
+      46
+     ],
+     "AVGen-Seedance_2": [
+      97.92,
+      48
+     ],
+     "AVGen-Sora_2": [
+      69.77,
+      43
+     ],
+     "AVGen-Veo_3.1_fast": [
+      100.0,
+      47
+     ],
+     "AVGen-Veo_3.1_quality": [
+      97.83,
+      46
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      100.0,
+      47
+     ],
+     "AVGen-Wan_2.6": [
+      93.02,
+      43
+     ],
+     "Celeb-real": [
+      98.15,
+      108
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      11
+     ],
+     "DA-CogVideoX": [
+      57.14,
+      7
+     ],
+     "DA-Pexels": [
+      60.0,
+      20
+     ],
+     "DA-RunwayML": [
+      100.0,
+      13
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      12
+     ],
+     "DA-Veo": [
+      33.33,
+      6
+     ],
+     "DA-VideoPoet": [
+      81.82,
+      11
+     ],
+     "FF++-real": [
+      98.0,
+      100
+     ],
+     "OpenAI_Sora": [
+      100.0,
+      10
+     ],
+     "YouTube-real": [
+      98.57,
+      70
+     ],
+     "keling": [
+      90.57,
+      53
+     ],
+     "ms": [
+      98.0,
+      400
+     ],
+     "pika": [
+      97.75,
+      400
+     ],
+     "t2vz": [
+      93.75,
+      400
+     ],
+     "vc2": [
+      99.5,
+      400
+     ],
+     "vript": [
+      86.0,
+      400
+     ]
+    },
+    "per_source_frame_acc": {
+     "AVGen-Kling_2.6": [
+      92.36,
+      458
+     ],
+     "AVGen-LTX-2": [
+      82.0,
+      450
+     ],
+     "AVGen-LTX-2.3": [
+      90.64,
+      470
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      94.82,
+      463
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      92.17,
+      460
+     ],
+     "AVGen-Ovi_11": [
+      74.51,
+      455
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      96.96,
+      460
+     ],
+     "AVGen-Seedance_2": [
+      93.54,
+      480
+     ],
+     "AVGen-Sora_2": [
+      65.27,
+      429
+     ],
+     "AVGen-Veo_3.1_fast": [
+      96.38,
+      470
+     ],
+     "AVGen-Veo_3.1_quality": [
+      94.78,
+      460
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      98.58,
+      282
+     ],
+     "AVGen-Wan_2.6": [
+      87.67,
+      430
+     ],
+     "Celeb-real": [
+      98.43,
+      1080
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      22
+     ],
+     "DA-CogVideoX": [
+      50.0,
+      28
+     ],
+     "DA-Pexels": [
+      56.5,
+      200
+     ],
+     "DA-RunwayML": [
+      95.38,
+      130
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      24
+     ],
+     "DA-Veo": [
+      51.67,
+      60
+     ],
+     "DA-VideoPoet": [
+      81.82,
+      66
+     ],
+     "FF++-real": [
+      97.2,
+      1000
+     ],
+     "OpenAI_Sora": [
+      99.0,
+      100
+     ],
+     "YouTube-real": [
+      97.85,
+      699
+     ],
+     "keling": [
+      90.75,
+      530
+     ],
+     "ms": [
+      97.38,
+      800
+     ],
+     "pika": [
+      97.25,
+      800
+     ],
+     "t2vz": [
+      93.75,
+      400
+     ],
+     "vc2": [
+      99.0,
+      800
+     ],
+     "vript": [
+      84.21,
+      1988
+     ]
+    }
+   }
+  },
+  {
+   "epoch": 5,
+   "train_loss": 0.13126233952641486,
+   "train_acc": 94.785,
+   "val": {
+    "video_balanced_acc": 93.47,
+    "video_fake_acc": 95.39,
+    "video_real_acc": 91.55,
+    "n_videos": {
+     "fake": 2322,
+     "real": 698
+    },
+    "per_source_video_acc": {
+     "AVGen-Kling_2.6": [
+      91.3,
+      46
+     ],
+     "AVGen-LTX-2": [
+      84.78,
+      46
+     ],
+     "AVGen-LTX-2.3": [
+      87.23,
+      47
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      100.0,
+      47
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      91.49,
+      47
+     ],
+     "AVGen-Ovi_11": [
+      76.09,
+      46
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      100.0,
+      46
+     ],
+     "AVGen-Seedance_2": [
+      91.67,
+      48
+     ],
+     "AVGen-Sora_2": [
+      62.79,
+      43
+     ],
+     "AVGen-Veo_3.1_fast": [
+      97.87,
+      47
+     ],
+     "AVGen-Veo_3.1_quality": [
+      97.83,
+      46
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      100.0,
+      47
+     ],
+     "AVGen-Wan_2.6": [
+      93.02,
+      43
+     ],
+     "Celeb-real": [
+      100.0,
+      108
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      11
+     ],
+     "DA-CogVideoX": [
+      57.14,
+      7
+     ],
+     "DA-Pexels": [
+      65.0,
+      20
+     ],
+     "DA-RunwayML": [
+      100.0,
+      13
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      12
+     ],
+     "DA-Veo": [
+      33.33,
+      6
+     ],
+     "DA-VideoPoet": [
+      90.91,
+      11
+     ],
+     "FF++-real": [
+      99.0,
+      100
+     ],
+     "OpenAI_Sora": [
+      100.0,
+      10
+     ],
+     "YouTube-real": [
+      98.57,
+      70
+     ],
+     "keling": [
+      88.68,
+      53
+     ],
+     "ms": [
+      98.5,
+      400
+     ],
+     "pika": [
+      97.75,
+      400
+     ],
+     "t2vz": [
+      95.0,
+      400
+     ],
+     "vc2": [
+      99.75,
+      400
+     ],
+     "vript": [
+      87.5,
+      400
+     ]
+    },
+    "per_source_frame_acc": {
+     "AVGen-Kling_2.6": [
+      88.86,
+      458
+     ],
+     "AVGen-LTX-2": [
+      81.11,
+      450
+     ],
+     "AVGen-LTX-2.3": [
+      82.98,
+      470
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      95.68,
+      463
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      93.26,
+      460
+     ],
+     "AVGen-Ovi_11": [
+      70.33,
+      455
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      96.96,
+      460
+     ],
+     "AVGen-Seedance_2": [
+      90.42,
+      480
+     ],
+     "AVGen-Sora_2": [
+      58.97,
+      429
+     ],
+     "AVGen-Veo_3.1_fast": [
+      94.68,
+      470
+     ],
+     "AVGen-Veo_3.1_quality": [
+      93.48,
+      460
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      97.87,
+      282
+     ],
+     "AVGen-Wan_2.6": [
+      87.44,
+      430
+     ],
+     "Celeb-real": [
+      99.81,
+      1080
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      22
+     ],
+     "DA-CogVideoX": [
+      57.14,
+      28
+     ],
+     "DA-Pexels": [
+      60.5,
+      200
+     ],
+     "DA-RunwayML": [
+      97.69,
+      130
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      24
+     ],
+     "DA-Veo": [
+      45.0,
+      60
+     ],
+     "DA-VideoPoet": [
+      90.91,
+      66
+     ],
+     "FF++-real": [
+      98.8,
+      1000
+     ],
+     "OpenAI_Sora": [
+      100.0,
+      100
+     ],
+     "YouTube-real": [
+      98.28,
+      699
+     ],
+     "keling": [
+      88.11,
+      530
+     ],
+     "ms": [
+      97.88,
+      800
+     ],
+     "pika": [
+      97.62,
+      800
+     ],
+     "t2vz": [
+      95.0,
+      400
+     ],
+     "vc2": [
+      99.5,
+      800
+     ],
+     "vript": [
+      85.26,
+      1988
+     ]
+    }
+   }
+  },
+  {
+   "epoch": 6,
+   "train_loss": 0.1218492562621832,
+   "train_acc": 95.185,
+   "val": {
+    "video_balanced_acc": 93.76,
+    "video_fake_acc": 93.11,
+    "video_real_acc": 94.41,
+    "n_videos": {
+     "fake": 2322,
+     "real": 698
+    },
+    "per_source_video_acc": {
+     "AVGen-Kling_2.6": [
+      84.78,
+      46
+     ],
+     "AVGen-LTX-2": [
+      76.09,
+      46
+     ],
+     "AVGen-LTX-2.3": [
+      82.98,
+      47
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      100.0,
+      47
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      91.49,
+      47
+     ],
+     "AVGen-Ovi_11": [
+      65.22,
+      46
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      100.0,
+      46
+     ],
+     "AVGen-Seedance_2": [
+      83.33,
+      48
+     ],
+     "AVGen-Sora_2": [
+      46.51,
+      43
+     ],
+     "AVGen-Veo_3.1_fast": [
+      97.87,
+      47
+     ],
+     "AVGen-Veo_3.1_quality": [
+      95.65,
+      46
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      100.0,
+      47
+     ],
+     "AVGen-Wan_2.6": [
+      90.7,
+      43
+     ],
+     "Celeb-real": [
+      99.07,
+      108
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      11
+     ],
+     "DA-CogVideoX": [
+      57.14,
+      7
+     ],
+     "DA-Pexels": [
+      75.0,
+      20
+     ],
+     "DA-RunwayML": [
+      100.0,
+      13
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      12
+     ],
+     "DA-Veo": [
+      50.0,
+      6
+     ],
+     "DA-VideoPoet": [
+      72.73,
+      11
+     ],
+     "FF++-real": [
+      98.0,
+      100
+     ],
+     "OpenAI_Sora": [
+      100.0,
+      10
+     ],
+     "YouTube-real": [
+      97.14,
+      70
+     ],
+     "keling": [
+      84.91,
+      53
+     ],
+     "ms": [
+      98.0,
+      400
+     ],
+     "pika": [
+      95.5,
+      400
+     ],
+     "t2vz": [
+      92.25,
+      400
+     ],
+     "vc2": [
+      99.5,
+      400
+     ],
+     "vript": [
+      92.75,
+      400
+     ]
+    },
+    "per_source_frame_acc": {
+     "AVGen-Kling_2.6": [
+      81.66,
+      458
+     ],
+     "AVGen-LTX-2": [
+      75.56,
+      450
+     ],
+     "AVGen-LTX-2.3": [
+      81.7,
+      470
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      94.17,
+      463
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      90.65,
+      460
+     ],
+     "AVGen-Ovi_11": [
+      63.52,
+      455
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      96.09,
+      460
+     ],
+     "AVGen-Seedance_2": [
+      82.5,
+      480
+     ],
+     "AVGen-Sora_2": [
+      53.61,
+      429
+     ],
+     "AVGen-Veo_3.1_fast": [
+      93.19,
+      470
+     ],
+     "AVGen-Veo_3.1_quality": [
+      91.52,
+      460
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      97.52,
+      282
+     ],
+     "AVGen-Wan_2.6": [
+      87.91,
+      430
+     ],
+     "Celeb-real": [
+      99.07,
+      1080
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      22
+     ],
+     "DA-CogVideoX": [
+      42.86,
+      28
+     ],
+     "DA-Pexels": [
+      71.5,
+      200
+     ],
+     "DA-RunwayML": [
+      95.38,
+      130
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      24
+     ],
+     "DA-Veo": [
+      53.33,
+      60
+     ],
+     "DA-VideoPoet": [
+      77.27,
+      66
+     ],
+     "FF++-real": [
+      98.0,
+      1000
+     ],
+     "OpenAI_Sora": [
+      94.0,
+      100
+     ],
+     "YouTube-real": [
+      97.0,
+      699
+     ],
+     "keling": [
+      83.58,
+      530
+     ],
+     "ms": [
+      97.75,
+      800
+     ],
+     "pika": [
+      95.12,
+      800
+     ],
+     "t2vz": [
+      92.25,
+      400
+     ],
+     "vc2": [
+      99.38,
+      800
+     ],
+     "vript": [
+      90.19,
+      1988
+     ]
+    }
+   }
+  },
+  {
+   "epoch": 7,
+   "train_loss": 0.1099480680167675,
+   "train_acc": 95.7925,
+   "val": {
+    "video_balanced_acc": 92.53,
+    "video_fake_acc": 95.52,
+    "video_real_acc": 89.54,
+    "n_videos": {
+     "fake": 2322,
+     "real": 698
+    },
+    "per_source_video_acc": {
+     "AVGen-Kling_2.6": [
+      95.65,
+      46
+     ],
+     "AVGen-LTX-2": [
+      82.61,
+      46
+     ],
+     "AVGen-LTX-2.3": [
+      91.49,
+      47
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      100.0,
+      47
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      93.62,
+      47
+     ],
+     "AVGen-Ovi_11": [
+      69.57,
+      46
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      100.0,
+      46
+     ],
+     "AVGen-Seedance_2": [
+      97.92,
+      48
+     ],
+     "AVGen-Sora_2": [
+      65.12,
+      43
+     ],
+     "AVGen-Veo_3.1_fast": [
+      97.87,
+      47
+     ],
+     "AVGen-Veo_3.1_quality": [
+      95.65,
+      46
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      100.0,
+      47
+     ],
+     "AVGen-Wan_2.6": [
+      95.35,
+      43
+     ],
+     "Celeb-real": [
+      99.07,
+      108
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      11
+     ],
+     "DA-CogVideoX": [
+      42.86,
+      7
+     ],
+     "DA-Pexels": [
+      40.0,
+      20
+     ],
+     "DA-RunwayML": [
+      100.0,
+      13
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      12
+     ],
+     "DA-Veo": [
+      50.0,
+      6
+     ],
+     "DA-VideoPoet": [
+      90.91,
+      11
+     ],
+     "FF++-real": [
+      98.0,
+      100
+     ],
+     "OpenAI_Sora": [
+      100.0,
+      10
+     ],
+     "YouTube-real": [
+      98.57,
+      70
+     ],
+     "keling": [
+      83.02,
+      53
+     ],
+     "ms": [
+      98.25,
+      400
+     ],
+     "pika": [
+      97.25,
+      400
+     ],
+     "t2vz": [
+      96.0,
+      400
+     ],
+     "vc2": [
+      99.75,
+      400
+     ],
+     "vript": [
+      85.75,
+      400
+     ]
+    },
+    "per_source_frame_acc": {
+     "AVGen-Kling_2.6": [
+      91.48,
+      458
+     ],
+     "AVGen-LTX-2": [
+      79.56,
+      450
+     ],
+     "AVGen-LTX-2.3": [
+      88.3,
+      470
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      96.11,
+      463
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      93.48,
+      460
+     ],
+     "AVGen-Ovi_11": [
+      70.33,
+      455
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      98.7,
+      460
+     ],
+     "AVGen-Seedance_2": [
+      95.42,
+      480
+     ],
+     "AVGen-Sora_2": [
+      60.84,
+      429
+     ],
+     "AVGen-Veo_3.1_fast": [
+      93.4,
+      470
+     ],
+     "AVGen-Veo_3.1_quality": [
+      91.96,
+      460
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      98.94,
+      282
+     ],
+     "AVGen-Wan_2.6": [
+      87.67,
+      430
+     ],
+     "Celeb-real": [
+      99.07,
+      1080
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      22
+     ],
+     "DA-CogVideoX": [
+      53.57,
+      28
+     ],
+     "DA-Pexels": [
+      41.0,
+      200
+     ],
+     "DA-RunwayML": [
+      99.23,
+      130
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      24
+     ],
+     "DA-Veo": [
+      56.67,
+      60
+     ],
+     "DA-VideoPoet": [
+      86.36,
+      66
+     ],
+     "FF++-real": [
+      97.4,
+      1000
+     ],
+     "OpenAI_Sora": [
+      96.0,
+      100
+     ],
+     "YouTube-real": [
+      98.57,
+      699
+     ],
+     "keling": [
+      85.28,
+      530
+     ],
+     "ms": [
+      98.25,
+      800
+     ],
+     "pika": [
+      97.25,
+      800
+     ],
+     "t2vz": [
+      96.0,
+      400
+     ],
+     "vc2": [
+      99.5,
+      800
+     ],
+     "vript": [
+      84.21,
+      1988
+     ]
+    }
+   }
+  },
+  {
+   "epoch": 8,
+   "train_loss": 0.09967703895270824,
+   "train_acc": 96.18125,
+   "val": {
+    "video_balanced_acc": 93.18,
+    "video_fake_acc": 93.37,
+    "video_real_acc": 92.98,
+    "n_videos": {
+     "fake": 2322,
+     "real": 698
+    },
+    "per_source_video_acc": {
+     "AVGen-Kling_2.6": [
+      93.48,
+      46
+     ],
+     "AVGen-LTX-2": [
+      69.57,
+      46
+     ],
+     "AVGen-LTX-2.3": [
+      74.47,
+      47
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      97.87,
+      47
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      93.62,
+      47
+     ],
+     "AVGen-Ovi_11": [
+      63.04,
+      46
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      100.0,
+      46
+     ],
+     "AVGen-Seedance_2": [
+      85.42,
+      48
+     ],
+     "AVGen-Sora_2": [
+      51.16,
+      43
+     ],
+     "AVGen-Veo_3.1_fast": [
+      97.87,
+      47
+     ],
+     "AVGen-Veo_3.1_quality": [
+      93.48,
+      46
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      97.87,
+      47
+     ],
+     "AVGen-Wan_2.6": [
+      90.7,
+      43
+     ],
+     "Celeb-real": [
+      100.0,
+      108
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      11
+     ],
+     "DA-CogVideoX": [
+      42.86,
+      7
+     ],
+     "DA-Pexels": [
+      60.0,
+      20
+     ],
+     "DA-RunwayML": [
+      100.0,
+      13
+     ],
+     "DA-StableDiffusion": [
+      91.67,
+      12
+     ],
+     "DA-Veo": [
+      33.33,
+      6
+     ],
+     "DA-VideoPoet": [
+      81.82,
+      11
+     ],
+     "FF++-real": [
+      99.0,
+      100
+     ],
+     "OpenAI_Sora": [
+      100.0,
+      10
+     ],
+     "YouTube-real": [
+      98.57,
+      70
+     ],
+     "keling": [
+      86.79,
+      53
+     ],
+     "ms": [
+      98.5,
+      400
+     ],
+     "pika": [
+      97.25,
+      400
+     ],
+     "t2vz": [
+      92.75,
+      400
+     ],
+     "vc2": [
+      99.25,
+      400
+     ],
+     "vript": [
+      90.25,
+      400
+     ]
+    },
+    "per_source_frame_acc": {
+     "AVGen-Kling_2.6": [
+      88.21,
+      458
+     ],
+     "AVGen-LTX-2": [
+      69.33,
+      450
+     ],
+     "AVGen-LTX-2.3": [
+      75.96,
+      470
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      95.25,
+      463
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      89.57,
+      460
+     ],
+     "AVGen-Ovi_11": [
+      62.64,
+      455
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      96.09,
+      460
+     ],
+     "AVGen-Seedance_2": [
+      83.75,
+      480
+     ],
+     "AVGen-Sora_2": [
+      50.58,
+      429
+     ],
+     "AVGen-Veo_3.1_fast": [
+      92.77,
+      470
+     ],
+     "AVGen-Veo_3.1_quality": [
+      88.91,
+      460
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      97.87,
+      282
+     ],
+     "AVGen-Wan_2.6": [
+      87.44,
+      430
+     ],
+     "Celeb-real": [
+      99.35,
+      1080
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      22
+     ],
+     "DA-CogVideoX": [
+      50.0,
+      28
+     ],
+     "DA-Pexels": [
+      63.5,
+      200
+     ],
+     "DA-RunwayML": [
+      94.62,
+      130
+     ],
+     "DA-StableDiffusion": [
+      91.67,
+      24
+     ],
+     "DA-Veo": [
+      46.67,
+      60
+     ],
+     "DA-VideoPoet": [
+      80.3,
+      66
+     ],
+     "FF++-real": [
+      98.5,
+      1000
+     ],
+     "OpenAI_Sora": [
+      96.0,
+      100
+     ],
+     "YouTube-real": [
+      99.14,
+      699
+     ],
+     "keling": [
+      85.47,
+      530
+     ],
+     "ms": [
+      98.12,
+      800
+     ],
+     "pika": [
+      97.38,
+      800
+     ],
+     "t2vz": [
+      92.75,
+      400
+     ],
+     "vc2": [
+      99.25,
+      800
+     ],
+     "vript": [
+      88.88,
+      1988
+     ]
+    }
+   }
+  },
+  {
+   "epoch": 9,
+   "train_loss": 0.09028490343987942,
+   "train_acc": 96.5325,
+   "val": {
+    "video_balanced_acc": 93.88,
+    "video_fake_acc": 94.06,
+    "video_real_acc": 93.7,
+    "n_videos": {
+     "fake": 2322,
+     "real": 698
+    },
+    "per_source_video_acc": {
+     "AVGen-Kling_2.6": [
+      93.48,
+      46
+     ],
+     "AVGen-LTX-2": [
+      78.26,
+      46
+     ],
+     "AVGen-LTX-2.3": [
+      91.49,
+      47
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      95.74,
+      47
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      95.74,
+      47
+     ],
+     "AVGen-Ovi_11": [
+      69.57,
+      46
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      95.65,
+      46
+     ],
+     "AVGen-Seedance_2": [
+      91.67,
+      48
+     ],
+     "AVGen-Sora_2": [
+      58.14,
+      43
+     ],
+     "AVGen-Veo_3.1_fast": [
+      97.87,
+      47
+     ],
+     "AVGen-Veo_3.1_quality": [
+      95.65,
+      46
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      100.0,
+      47
+     ],
+     "AVGen-Wan_2.6": [
+      88.37,
+      43
+     ],
+     "Celeb-real": [
+      99.07,
+      108
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      11
+     ],
+     "DA-CogVideoX": [
+      42.86,
+      7
+     ],
+     "DA-Pexels": [
+      75.0,
+      20
+     ],
+     "DA-RunwayML": [
+      100.0,
+      13
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      12
+     ],
+     "DA-Veo": [
+      50.0,
+      6
+     ],
+     "DA-VideoPoet": [
+      100.0,
+      11
+     ],
+     "FF++-real": [
+      99.0,
+      100
+     ],
+     "OpenAI_Sora": [
+      100.0,
+      10
+     ],
+     "YouTube-real": [
+      98.57,
+      70
+     ],
+     "keling": [
+      77.36,
+      53
+     ],
+     "ms": [
+      98.75,
+      400
+     ],
+     "pika": [
+      97.0,
+      400
+     ],
+     "t2vz": [
+      92.0,
+      400
+     ],
+     "vc2": [
+      99.25,
+      400
+     ],
+     "vript": [
+      91.0,
+      400
+     ]
+    },
+    "per_source_frame_acc": {
+     "AVGen-Kling_2.6": [
+      89.52,
+      458
+     ],
+     "AVGen-LTX-2": [
+      74.89,
+      450
+     ],
+     "AVGen-LTX-2.3": [
+      87.45,
+      470
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      94.6,
+      463
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      92.17,
+      460
+     ],
+     "AVGen-Ovi_11": [
+      66.59,
+      455
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      93.91,
+      460
+     ],
+     "AVGen-Seedance_2": [
+      87.08,
+      480
+     ],
+     "AVGen-Sora_2": [
+      57.11,
+      429
+     ],
+     "AVGen-Veo_3.1_fast": [
+      92.13,
+      470
+     ],
+     "AVGen-Veo_3.1_quality": [
+      91.52,
+      460
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      95.74,
+      282
+     ],
+     "AVGen-Wan_2.6": [
+      86.98,
+      430
+     ],
+     "Celeb-real": [
+      99.44,
+      1080
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      22
+     ],
+     "DA-CogVideoX": [
+      50.0,
+      28
+     ],
+     "DA-Pexels": [
+      64.0,
+      200
+     ],
+     "DA-RunwayML": [
+      96.92,
+      130
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      24
+     ],
+     "DA-Veo": [
+      51.67,
+      60
+     ],
+     "DA-VideoPoet": [
+      93.94,
+      66
+     ],
+     "FF++-real": [
+      98.8,
+      1000
+     ],
+     "OpenAI_Sora": [
+      96.0,
+      100
+     ],
+     "YouTube-real": [
+      98.43,
+      699
+     ],
+     "keling": [
+      79.43,
+      530
+     ],
+     "ms": [
+      98.25,
+      800
+     ],
+     "pika": [
+      96.75,
+      800
+     ],
+     "t2vz": [
+      92.0,
+      400
+     ],
+     "vc2": [
+      99.0,
+      800
+     ],
+     "vript": [
+      89.69,
+      1988
+     ]
+    }
+   }
+  },
+  {
+   "epoch": 10,
+   "train_loss": 0.08556254425048829,
+   "train_acc": 96.7075,
+   "val": {
+    "video_balanced_acc": 93.5,
+    "video_fake_acc": 95.18,
+    "video_real_acc": 91.83,
+    "n_videos": {
+     "fake": 2322,
+     "real": 698
+    },
+    "per_source_video_acc": {
+     "AVGen-Kling_2.6": [
+      95.65,
+      46
+     ],
+     "AVGen-LTX-2": [
+      76.09,
+      46
+     ],
+     "AVGen-LTX-2.3": [
+      87.23,
+      47
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      97.87,
+      47
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      95.74,
+      47
+     ],
+     "AVGen-Ovi_11": [
+      73.91,
+      46
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      100.0,
+      46
+     ],
+     "AVGen-Seedance_2": [
+      93.75,
+      48
+     ],
+     "AVGen-Sora_2": [
+      62.79,
+      43
+     ],
+     "AVGen-Veo_3.1_fast": [
+      97.87,
+      47
+     ],
+     "AVGen-Veo_3.1_quality": [
+      95.65,
+      46
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      100.0,
+      47
+     ],
+     "AVGen-Wan_2.6": [
+      95.35,
+      43
+     ],
+     "Celeb-real": [
+      98.15,
+      108
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      11
+     ],
+     "DA-CogVideoX": [
+      57.14,
+      7
+     ],
+     "DA-Pexels": [
+      55.0,
+      20
+     ],
+     "DA-RunwayML": [
+      100.0,
+      13
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      12
+     ],
+     "DA-Veo": [
+      66.67,
+      6
+     ],
+     "DA-VideoPoet": [
+      90.91,
+      11
+     ],
+     "FF++-real": [
+      97.0,
+      100
+     ],
+     "OpenAI_Sora": [
+      100.0,
+      10
+     ],
+     "YouTube-real": [
+      98.57,
+      70
+     ],
+     "keling": [
+      81.13,
+      53
+     ],
+     "ms": [
+      98.25,
+      400
+     ],
+     "pika": [
+      98.0,
+      400
+     ],
+     "t2vz": [
+      94.75,
+      400
+     ],
+     "vc2": [
+      99.5,
+      400
+     ],
+     "vript": [
+      89.5,
+      400
+     ]
+    },
+    "per_source_frame_acc": {
+     "AVGen-Kling_2.6": [
+      91.48,
+      458
+     ],
+     "AVGen-LTX-2": [
+      77.33,
+      450
+     ],
+     "AVGen-LTX-2.3": [
+      86.6,
+      470
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      95.25,
+      463
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      94.35,
+      460
+     ],
+     "AVGen-Ovi_11": [
+      70.77,
+      455
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      98.26,
+      460
+     ],
+     "AVGen-Seedance_2": [
+      91.88,
+      480
+     ],
+     "AVGen-Sora_2": [
+      60.61,
+      429
+     ],
+     "AVGen-Veo_3.1_fast": [
+      94.26,
+      470
+     ],
+     "AVGen-Veo_3.1_quality": [
+      91.74,
+      460
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      96.81,
+      282
+     ],
+     "AVGen-Wan_2.6": [
+      89.77,
+      430
+     ],
+     "Celeb-real": [
+      98.33,
+      1080
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      22
+     ],
+     "DA-CogVideoX": [
+      53.57,
+      28
+     ],
+     "DA-Pexels": [
+      58.5,
+      200
+     ],
+     "DA-RunwayML": [
+      99.23,
+      130
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      24
+     ],
+     "DA-Veo": [
+      65.0,
+      60
+     ],
+     "DA-VideoPoet": [
+      81.82,
+      66
+     ],
+     "FF++-real": [
+      97.9,
+      1000
+     ],
+     "OpenAI_Sora": [
+      97.0,
+      100
+     ],
+     "YouTube-real": [
+      97.28,
+      699
+     ],
+     "keling": [
+      83.4,
+      530
+     ],
+     "ms": [
+      98.0,
+      800
+     ],
+     "pika": [
+      97.88,
+      800
+     ],
+     "t2vz": [
+      94.75,
+      400
+     ],
+     "vc2": [
+      99.25,
+      800
+     ],
+     "vript": [
+      87.78,
+      1988
+     ]
+    }
+   }
+  },
+  {
+   "epoch": 11,
+   "train_loss": 0.07535915007442236,
+   "train_acc": 97.145,
+   "val": {
+    "video_balanced_acc": 94.22,
+    "video_fake_acc": 95.18,
+    "video_real_acc": 93.27,
+    "n_videos": {
+     "fake": 2322,
+     "real": 698
+    },
+    "per_source_video_acc": {
+     "AVGen-Kling_2.6": [
+      91.3,
+      46
+     ],
+     "AVGen-LTX-2": [
+      78.26,
+      46
+     ],
+     "AVGen-LTX-2.3": [
+      89.36,
+      47
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      100.0,
+      47
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      91.49,
+      47
+     ],
+     "AVGen-Ovi_11": [
+      69.57,
+      46
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      97.83,
+      46
+     ],
+     "AVGen-Seedance_2": [
+      91.67,
+      48
+     ],
+     "AVGen-Sora_2": [
+      58.14,
+      43
+     ],
+     "AVGen-Veo_3.1_fast": [
+      97.87,
+      47
+     ],
+     "AVGen-Veo_3.1_quality": [
+      97.83,
+      46
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      100.0,
+      47
+     ],
+     "AVGen-Wan_2.6": [
+      93.02,
+      43
+     ],
+     "Celeb-real": [
+      99.07,
+      108
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      11
+     ],
+     "DA-CogVideoX": [
+      57.14,
+      7
+     ],
+     "DA-Pexels": [
+      55.0,
+      20
+     ],
+     "DA-RunwayML": [
+      100.0,
+      13
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      12
+     ],
+     "DA-Veo": [
+      50.0,
+      6
+     ],
+     "DA-VideoPoet": [
+      90.91,
+      11
+     ],
+     "FF++-real": [
+      98.0,
+      100
+     ],
+     "OpenAI_Sora": [
+      90.0,
+      10
+     ],
+     "YouTube-real": [
+      98.57,
+      70
+     ],
+     "keling": [
+      81.13,
+      53
+     ],
+     "ms": [
+      99.0,
+      400
+     ],
+     "pika": [
+      98.25,
+      400
+     ],
+     "t2vz": [
+      95.75,
+      400
+     ],
+     "vc2": [
+      99.75,
+      400
+     ],
+     "vript": [
+      91.5,
+      400
+     ]
+    },
+    "per_source_frame_acc": {
+     "AVGen-Kling_2.6": [
+      87.55,
+      458
+     ],
+     "AVGen-LTX-2": [
+      76.44,
+      450
+     ],
+     "AVGen-LTX-2.3": [
+      87.45,
+      470
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      95.03,
+      463
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      89.35,
+      460
+     ],
+     "AVGen-Ovi_11": [
+      70.55,
+      455
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      96.96,
+      460
+     ],
+     "AVGen-Seedance_2": [
+      88.12,
+      480
+     ],
+     "AVGen-Sora_2": [
+      57.58,
+      429
+     ],
+     "AVGen-Veo_3.1_fast": [
+      93.62,
+      470
+     ],
+     "AVGen-Veo_3.1_quality": [
+      92.83,
+      460
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      98.23,
+      282
+     ],
+     "AVGen-Wan_2.6": [
+      86.51,
+      430
+     ],
+     "Celeb-real": [
+      99.17,
+      1080
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      22
+     ],
+     "DA-CogVideoX": [
+      50.0,
+      28
+     ],
+     "DA-Pexels": [
+      58.5,
+      200
+     ],
+     "DA-RunwayML": [
+      96.15,
+      130
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      24
+     ],
+     "DA-Veo": [
+      56.67,
+      60
+     ],
+     "DA-VideoPoet": [
+      89.39,
+      66
+     ],
+     "FF++-real": [
+      97.5,
+      1000
+     ],
+     "OpenAI_Sora": [
+      90.0,
+      100
+     ],
+     "YouTube-real": [
+      97.85,
+      699
+     ],
+     "keling": [
+      82.26,
+      530
+     ],
+     "ms": [
+      98.12,
+      800
+     ],
+     "pika": [
+      98.12,
+      800
+     ],
+     "t2vz": [
+      95.75,
+      400
+     ],
+     "vc2": [
+      99.75,
+      800
+     ],
+     "vript": [
+      89.54,
+      1988
+     ]
+    }
+   }
+  },
+  {
+   "epoch": 12,
+   "train_loss": 0.06887557529807091,
+   "train_acc": 97.3725,
+   "val": {
+    "video_balanced_acc": 93.19,
+    "video_fake_acc": 96.12,
+    "video_real_acc": 90.26,
+    "n_videos": {
+     "fake": 2322,
+     "real": 698
+    },
+    "per_source_video_acc": {
+     "AVGen-Kling_2.6": [
+      95.65,
+      46
+     ],
+     "AVGen-LTX-2": [
+      80.43,
+      46
+     ],
+     "AVGen-LTX-2.3": [
+      91.49,
+      47
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      100.0,
+      47
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      95.74,
+      47
+     ],
+     "AVGen-Ovi_11": [
+      69.57,
+      46
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      97.83,
+      46
+     ],
+     "AVGen-Seedance_2": [
+      97.92,
+      48
+     ],
+     "AVGen-Sora_2": [
+      62.79,
+      43
+     ],
+     "AVGen-Veo_3.1_fast": [
+      100.0,
+      47
+     ],
+     "AVGen-Veo_3.1_quality": [
+      97.83,
+      46
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      100.0,
+      47
+     ],
+     "AVGen-Wan_2.6": [
+      93.02,
+      43
+     ],
+     "Celeb-real": [
+      100.0,
+      108
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      11
+     ],
+     "DA-CogVideoX": [
+      71.43,
+      7
+     ],
+     "DA-Pexels": [
+      60.0,
+      20
+     ],
+     "DA-RunwayML": [
+      100.0,
+      13
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      12
+     ],
+     "DA-Veo": [
+      50.0,
+      6
+     ],
+     "DA-VideoPoet": [
+      90.91,
+      11
+     ],
+     "FF++-real": [
+      98.0,
+      100
+     ],
+     "OpenAI_Sora": [
+      100.0,
+      10
+     ],
+     "YouTube-real": [
+      98.57,
+      70
+     ],
+     "keling": [
+      84.91,
+      53
+     ],
+     "ms": [
+      99.0,
+      400
+     ],
+     "pika": [
+      98.0,
+      400
+     ],
+     "t2vz": [
+      97.25,
+      400
+     ],
+     "vc2": [
+      100.0,
+      400
+     ],
+     "vript": [
+      85.75,
+      400
+     ]
+    },
+    "per_source_frame_acc": {
+     "AVGen-Kling_2.6": [
+      91.92,
+      458
+     ],
+     "AVGen-LTX-2": [
+      80.0,
+      450
+     ],
+     "AVGen-LTX-2.3": [
+      90.0,
+      470
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      97.19,
+      463
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      93.48,
+      460
+     ],
+     "AVGen-Ovi_11": [
+      71.65,
+      455
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      98.04,
+      460
+     ],
+     "AVGen-Seedance_2": [
+      93.12,
+      480
+     ],
+     "AVGen-Sora_2": [
+      61.31,
+      429
+     ],
+     "AVGen-Veo_3.1_fast": [
+      95.74,
+      470
+     ],
+     "AVGen-Veo_3.1_quality": [
+      94.13,
+      460
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      98.58,
+      282
+     ],
+     "AVGen-Wan_2.6": [
+      88.84,
+      430
+     ],
+     "Celeb-real": [
+      99.81,
+      1080
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      22
+     ],
+     "DA-CogVideoX": [
+      64.29,
+      28
+     ],
+     "DA-Pexels": [
+      57.5,
+      200
+     ],
+     "DA-RunwayML": [
+      100.0,
+      130
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      24
+     ],
+     "DA-Veo": [
+      55.0,
+      60
+     ],
+     "DA-VideoPoet": [
+      92.42,
+      66
+     ],
+     "FF++-real": [
+      97.6,
+      1000
+     ],
+     "OpenAI_Sora": [
+      97.0,
+      100
+     ],
+     "YouTube-real": [
+      98.28,
+      699
+     ],
+     "keling": [
+      84.34,
+      530
+     ],
+     "ms": [
+      98.88,
+      800
+     ],
+     "pika": [
+      97.88,
+      800
+     ],
+     "t2vz": [
+      97.25,
+      400
+     ],
+     "vc2": [
+      99.88,
+      800
+     ],
+     "vript": [
+      84.81,
+      1988
+     ]
+    }
+   }
+  },
+  {
+   "epoch": 13,
+   "train_loss": 0.06319793239831925,
+   "train_acc": 97.65625,
+   "val": {
+    "video_balanced_acc": 93.19,
+    "video_fake_acc": 95.99,
+    "video_real_acc": 90.4,
+    "n_videos": {
+     "fake": 2322,
+     "real": 698
+    },
+    "per_source_video_acc": {
+     "AVGen-Kling_2.6": [
+      95.65,
+      46
+     ],
+     "AVGen-LTX-2": [
+      78.26,
+      46
+     ],
+     "AVGen-LTX-2.3": [
+      85.11,
+      47
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      100.0,
+      47
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      95.74,
+      47
+     ],
+     "AVGen-Ovi_11": [
+      76.09,
+      46
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      97.83,
+      46
+     ],
+     "AVGen-Seedance_2": [
+      95.83,
+      48
+     ],
+     "AVGen-Sora_2": [
+      60.47,
+      43
+     ],
+     "AVGen-Veo_3.1_fast": [
+      97.87,
+      47
+     ],
+     "AVGen-Veo_3.1_quality": [
+      97.83,
+      46
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      100.0,
+      47
+     ],
+     "AVGen-Wan_2.6": [
+      93.02,
+      43
+     ],
+     "Celeb-real": [
+      100.0,
+      108
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      11
+     ],
+     "DA-CogVideoX": [
+      57.14,
+      7
+     ],
+     "DA-Pexels": [
+      55.0,
+      20
+     ],
+     "DA-RunwayML": [
+      100.0,
+      13
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      12
+     ],
+     "DA-Veo": [
+      50.0,
+      6
+     ],
+     "DA-VideoPoet": [
+      90.91,
+      11
+     ],
+     "FF++-real": [
+      97.0,
+      100
+     ],
+     "OpenAI_Sora": [
+      100.0,
+      10
+     ],
+     "YouTube-real": [
+      98.57,
+      70
+     ],
+     "keling": [
+      84.91,
+      53
+     ],
+     "ms": [
+      99.25,
+      400
+     ],
+     "pika": [
+      98.25,
+      400
+     ],
+     "t2vz": [
+      97.25,
+      400
+     ],
+     "vc2": [
+      100.0,
+      400
+     ],
+     "vript": [
+      86.5,
+      400
+     ]
+    },
+    "per_source_frame_acc": {
+     "AVGen-Kling_2.6": [
+      92.58,
+      458
+     ],
+     "AVGen-LTX-2": [
+      79.56,
+      450
+     ],
+     "AVGen-LTX-2.3": [
+      85.53,
+      470
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      96.76,
+      463
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      93.7,
+      460
+     ],
+     "AVGen-Ovi_11": [
+      73.85,
+      455
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      97.61,
+      460
+     ],
+     "AVGen-Seedance_2": [
+      89.79,
+      480
+     ],
+     "AVGen-Sora_2": [
+      59.67,
+      429
+     ],
+     "AVGen-Veo_3.1_fast": [
+      95.96,
+      470
+     ],
+     "AVGen-Veo_3.1_quality": [
+      94.13,
+      460
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      99.29,
+      282
+     ],
+     "AVGen-Wan_2.6": [
+      89.77,
+      430
+     ],
+     "Celeb-real": [
+      99.81,
+      1080
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      22
+     ],
+     "DA-CogVideoX": [
+      60.71,
+      28
+     ],
+     "DA-Pexels": [
+      54.0,
+      200
+     ],
+     "DA-RunwayML": [
+      100.0,
+      130
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      24
+     ],
+     "DA-Veo": [
+      55.0,
+      60
+     ],
+     "DA-VideoPoet": [
+      86.36,
+      66
+     ],
+     "FF++-real": [
+      97.2,
+      1000
+     ],
+     "OpenAI_Sora": [
+      95.0,
+      100
+     ],
+     "YouTube-real": [
+      98.0,
+      699
+     ],
+     "keling": [
+      85.28,
+      530
+     ],
+     "ms": [
+      98.88,
+      800
+     ],
+     "pika": [
+      98.38,
+      800
+     ],
+     "t2vz": [
+      97.25,
+      400
+     ],
+     "vc2": [
+      99.88,
+      800
+     ],
+     "vript": [
+      86.22,
+      1988
+     ]
+    }
+   }
+  },
+  {
+   "epoch": 14,
+   "train_loss": 0.058388984271883965,
+   "train_acc": 97.775,
+   "val": {
+    "video_balanced_acc": 94.04,
+    "video_fake_acc": 94.53,
+    "video_real_acc": 93.55,
+    "n_videos": {
+     "fake": 2322,
+     "real": 698
+    },
+    "per_source_video_acc": {
+     "AVGen-Kling_2.6": [
+      93.48,
+      46
+     ],
+     "AVGen-LTX-2": [
+      73.91,
+      46
+     ],
+     "AVGen-LTX-2.3": [
+      85.11,
+      47
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      97.87,
+      47
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      91.49,
+      47
+     ],
+     "AVGen-Ovi_11": [
+      69.57,
+      46
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      97.83,
+      46
+     ],
+     "AVGen-Seedance_2": [
+      91.67,
+      48
+     ],
+     "AVGen-Sora_2": [
+      48.84,
+      43
+     ],
+     "AVGen-Veo_3.1_fast": [
+      97.87,
+      47
+     ],
+     "AVGen-Veo_3.1_quality": [
+      93.48,
+      46
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      97.87,
+      47
+     ],
+     "AVGen-Wan_2.6": [
+      88.37,
+      43
+     ],
+     "Celeb-real": [
+      100.0,
+      108
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      11
+     ],
+     "DA-CogVideoX": [
+      57.14,
+      7
+     ],
+     "DA-Pexels": [
+      65.0,
+      20
+     ],
+     "DA-RunwayML": [
+      100.0,
+      13
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      12
+     ],
+     "DA-Veo": [
+      50.0,
+      6
+     ],
+     "DA-VideoPoet": [
+      90.91,
+      11
+     ],
+     "FF++-real": [
+      99.0,
+      100
+     ],
+     "OpenAI_Sora": [
+      100.0,
+      10
+     ],
+     "YouTube-real": [
+      98.57,
+      70
+     ],
+     "keling": [
+      86.79,
+      53
+     ],
+     "ms": [
+      99.5,
+      400
+     ],
+     "pika": [
+      97.75,
+      400
+     ],
+     "t2vz": [
+      94.25,
+      400
+     ],
+     "vc2": [
+      99.75,
+      400
+     ],
+     "vript": [
+      91.0,
+      400
+     ]
+    },
+    "per_source_frame_acc": {
+     "AVGen-Kling_2.6": [
+      89.74,
+      458
+     ],
+     "AVGen-LTX-2": [
+      74.67,
+      450
+     ],
+     "AVGen-LTX-2.3": [
+      81.91,
+      470
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      94.6,
+      463
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      90.22,
+      460
+     ],
+     "AVGen-Ovi_11": [
+      67.69,
+      455
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      94.78,
+      460
+     ],
+     "AVGen-Seedance_2": [
+      86.67,
+      480
+     ],
+     "AVGen-Sora_2": [
+      51.05,
+      429
+     ],
+     "AVGen-Veo_3.1_fast": [
+      91.7,
+      470
+     ],
+     "AVGen-Veo_3.1_quality": [
+      91.52,
+      460
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      96.1,
+      282
+     ],
+     "AVGen-Wan_2.6": [
+      84.65,
+      430
+     ],
+     "Celeb-real": [
+      100.0,
+      1080
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      22
+     ],
+     "DA-CogVideoX": [
+      53.57,
+      28
+     ],
+     "DA-Pexels": [
+      58.5,
+      200
+     ],
+     "DA-RunwayML": [
+      99.23,
+      130
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      24
+     ],
+     "DA-Veo": [
+      43.33,
+      60
+     ],
+     "DA-VideoPoet": [
+      84.85,
+      66
+     ],
+     "FF++-real": [
+      98.6,
+      1000
+     ],
+     "OpenAI_Sora": [
+      96.0,
+      100
+     ],
+     "YouTube-real": [
+      98.57,
+      699
+     ],
+     "keling": [
+      82.83,
+      530
+     ],
+     "ms": [
+      98.88,
+      800
+     ],
+     "pika": [
+      97.62,
+      800
+     ],
+     "t2vz": [
+      94.25,
+      400
+     ],
+     "vc2": [
+      99.62,
+      800
+     ],
+     "vript": [
+      90.14,
+      1988
+     ]
+    }
+   }
+  },
+  {
+   "epoch": 15,
+   "train_loss": 0.05302241013646126,
+   "train_acc": 98.0475,
+   "val": {
+    "video_balanced_acc": 93.89,
+    "video_fake_acc": 95.52,
+    "video_real_acc": 92.26,
+    "n_videos": {
+     "fake": 2322,
+     "real": 698
+    },
+    "per_source_video_acc": {
+     "AVGen-Kling_2.6": [
+      93.48,
+      46
+     ],
+     "AVGen-LTX-2": [
+      82.61,
+      46
+     ],
+     "AVGen-LTX-2.3": [
+      85.11,
+      47
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      97.87,
+      47
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      95.74,
+      47
+     ],
+     "AVGen-Ovi_11": [
+      71.74,
+      46
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      97.83,
+      46
+     ],
+     "AVGen-Seedance_2": [
+      95.83,
+      48
+     ],
+     "AVGen-Sora_2": [
+      62.79,
+      43
+     ],
+     "AVGen-Veo_3.1_fast": [
+      97.87,
+      47
+     ],
+     "AVGen-Veo_3.1_quality": [
+      95.65,
+      46
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      100.0,
+      47
+     ],
+     "AVGen-Wan_2.6": [
+      93.02,
+      43
+     ],
+     "Celeb-real": [
+      100.0,
+      108
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      11
+     ],
+     "DA-CogVideoX": [
+      57.14,
+      7
+     ],
+     "DA-Pexels": [
+      60.0,
+      20
+     ],
+     "DA-RunwayML": [
+      100.0,
+      13
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      12
+     ],
+     "DA-Veo": [
+      66.67,
+      6
+     ],
+     "DA-VideoPoet": [
+      90.91,
+      11
+     ],
+     "FF++-real": [
+      97.0,
+      100
+     ],
+     "OpenAI_Sora": [
+      100.0,
+      10
+     ],
+     "YouTube-real": [
+      97.14,
+      70
+     ],
+     "keling": [
+      86.79,
+      53
+     ],
+     "ms": [
+      99.0,
+      400
+     ],
+     "pika": [
+      97.75,
+      400
+     ],
+     "t2vz": [
+      95.75,
+      400
+     ],
+     "vc2": [
+      99.5,
+      400
+     ],
+     "vript": [
+      89.75,
+      400
+     ]
+    },
+    "per_source_frame_acc": {
+     "AVGen-Kling_2.6": [
+      90.17,
+      458
+     ],
+     "AVGen-LTX-2": [
+      80.89,
+      450
+     ],
+     "AVGen-LTX-2.3": [
+      85.11,
+      470
+     ],
+     "AVGen-MOVA_360p_Emu3.5": [
+      95.9,
+      463
+     ],
+     "AVGen-MOVA_360p_NanoBanana_2": [
+      95.22,
+      460
+     ],
+     "AVGen-Ovi_11": [
+      71.65,
+      455
+     ],
+     "AVGen-Seedance_1.5_pro": [
+      96.3,
+      460
+     ],
+     "AVGen-Seedance_2": [
+      91.88,
+      480
+     ],
+     "AVGen-Sora_2": [
+      58.97,
+      429
+     ],
+     "AVGen-Veo_3.1_fast": [
+      94.89,
+      470
+     ],
+     "AVGen-Veo_3.1_quality": [
+      90.87,
+      460
+     ],
+     "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+      99.29,
+      282
+     ],
+     "AVGen-Wan_2.6": [
+      89.3,
+      430
+     ],
+     "Celeb-real": [
+      99.72,
+      1080
+     ],
+     "DA-BDAnimateDiffLightning": [
+      100.0,
+      22
+     ],
+     "DA-CogVideoX": [
+      53.57,
+      28
+     ],
+     "DA-Pexels": [
+      55.0,
+      200
+     ],
+     "DA-RunwayML": [
+      100.0,
+      130
+     ],
+     "DA-StableDiffusion": [
+      100.0,
+      24
+     ],
+     "DA-Veo": [
+      56.67,
+      60
+     ],
+     "DA-VideoPoet": [
+      84.85,
+      66
+     ],
+     "FF++-real": [
+      96.7,
+      1000
+     ],
+     "OpenAI_Sora": [
+      95.0,
+      100
+     ],
+     "YouTube-real": [
+      97.14,
+      699
+     ],
+     "keling": [
+      85.85,
+      530
+     ],
+     "ms": [
+      98.25,
+      800
+     ],
+     "pika": [
+      97.88,
+      800
+     ],
+     "t2vz": [
+      95.75,
+      400
+     ],
+     "vc2": [
+      99.5,
+      800
+     ],
+     "vript": [
+      88.78,
+      1988
+     ]
+    }
+   }
+  }
+ ],
+ "full_val": {
+  "video_balanced_acc": 94.29,
+  "video_fake_acc": 97.6,
+  "video_real_acc": 90.99,
+  "n_videos": {
+   "fake": 11520,
+   "real": 4249
+  },
+  "per_source_video_acc": {
+   "AVGen-Kling_2.6": [
+    91.3,
+    46
+   ],
+   "AVGen-LTX-2": [
+    78.26,
+    46
+   ],
+   "AVGen-LTX-2.3": [
+    89.36,
+    47
+   ],
+   "AVGen-MOVA_360p_Emu3.5": [
+    100.0,
+    47
+   ],
+   "AVGen-MOVA_360p_NanoBanana_2": [
+    91.49,
+    47
+   ],
+   "AVGen-Ovi_11": [
+    69.57,
+    46
+   ],
+   "AVGen-Seedance_1.5_pro": [
+    97.83,
+    46
+   ],
+   "AVGen-Seedance_2": [
+    91.67,
+    48
+   ],
+   "AVGen-Sora_2": [
+    58.14,
+    43
+   ],
+   "AVGen-Veo_3.1_fast": [
+    97.87,
+    47
+   ],
+   "AVGen-Veo_3.1_quality": [
+    97.83,
+    46
+   ],
+   "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+    100.0,
+    47
+   ],
+   "AVGen-Wan_2.6": [
+    93.02,
+    43
+   ],
+   "Celeb-real": [
+    99.07,
+    108
+   ],
+   "DA-BDAnimateDiffLightning": [
+    100.0,
+    11
+   ],
+   "DA-CogVideoX": [
+    57.14,
+    7
+   ],
+   "DA-Pexels": [
+    55.0,
+    20
+   ],
+   "DA-RunwayML": [
+    100.0,
+    13
+   ],
+   "DA-StableDiffusion": [
+    100.0,
+    12
+   ],
+   "DA-Veo": [
+    50.0,
+    6
+   ],
+   "DA-VideoPoet": [
+    90.91,
+    11
+   ],
+   "FF++-real": [
+    98.0,
+    100
+   ],
+   "OpenAI_Sora": [
+    90.0,
+    10
+   ],
+   "YouTube-real": [
+    98.57,
+    70
+   ],
+   "keling": [
+    81.13,
+    53
+   ],
+   "ms": [
+    98.96,
+    2700
+   ],
+   "pika": [
+    97.66,
+    2696
+   ],
+   "t2vz": [
+    96.45,
+    2701
+   ],
+   "vc2": [
+    99.78,
+    2701
+   ],
+   "vript": [
+    90.64,
+    3951
+   ]
+  },
+  "per_source_frame_acc": {
+   "AVGen-Kling_2.6": [
+    87.55,
+    458
+   ],
+   "AVGen-LTX-2": [
+    76.44,
+    450
+   ],
+   "AVGen-LTX-2.3": [
+    87.45,
+    470
+   ],
+   "AVGen-MOVA_360p_Emu3.5": [
+    95.03,
+    463
+   ],
+   "AVGen-MOVA_360p_NanoBanana_2": [
+    89.35,
+    460
+   ],
+   "AVGen-Ovi_11": [
+    70.55,
+    455
+   ],
+   "AVGen-Seedance_1.5_pro": [
+    96.96,
+    460
+   ],
+   "AVGen-Seedance_2": [
+    88.12,
+    480
+   ],
+   "AVGen-Sora_2": [
+    57.58,
+    429
+   ],
+   "AVGen-Veo_3.1_fast": [
+    93.62,
+    470
+   ],
+   "AVGen-Veo_3.1_quality": [
+    92.83,
+    460
+   ],
+   "AVGen-Wan_2.2_HunyuanVideo-Foley": [
+    98.23,
+    282
+   ],
+   "AVGen-Wan_2.6": [
+    86.51,
+    430
+   ],
+   "Celeb-real": [
+    99.17,
+    1080
+   ],
+   "DA-BDAnimateDiffLightning": [
+    100.0,
+    22
+   ],
+   "DA-CogVideoX": [
+    50.0,
+    28
+   ],
+   "DA-Pexels": [
+    58.5,
+    200
+   ],
+   "DA-RunwayML": [
+    96.15,
+    130
+   ],
+   "DA-StableDiffusion": [
+    100.0,
+    24
+   ],
+   "DA-Veo": [
+    56.67,
+    60
+   ],
+   "DA-VideoPoet": [
+    89.39,
+    66
+   ],
+   "FF++-real": [
+    97.5,
+    1000
+   ],
+   "OpenAI_Sora": [
+    90.0,
+    100
+   ],
+   "YouTube-real": [
+    97.85,
+    699
+   ],
+   "keling": [
+    82.26,
+    530
+   ],
+   "ms": [
+    98.41,
+    5399
+   ],
+   "pika": [
+    97.72,
+    5392
+   ],
+   "t2vz": [
+    96.45,
+    2701
+   ],
+   "vc2": [
+    99.67,
+    5402
+   ],
+   "vript": [
+    88.91,
+    19657
+   ]
+  }
+ },
+ "draw_share": {
+  "fake/OpenAI_Sora": 0.008133807072444864,
+  "fake/keling": 0.018582700414984304,
+  "fake/ms": 0.0590335163455517,
+  "fake/pika": 0.05899250090507908,
+  "fake/t2vz": 0.041742033306674385,
+  "fake/vc2": 0.059026682417979905,
+  "fake/AVGen-Kling_2.6": 0.017066345828360856,
+  "fake/AVGen-LTX-2.3": 0.017417301244599184,
+  "fake/AVGen-LTX-2": 0.017193515059739713,
+  "fake/AVGen-MOVA_360p_Emu3.5": 0.017366271620031265,
+  "fake/AVGen-MOVA_360p_NanoBanana_2": 0.017319750583821424,
+  "fake/AVGen-Ovi_11": 0.01725441041336659,
+  "fake/AVGen-Seedance_1.5_pro": 0.017324408308951697,
+  "fake/AVGen-Seedance_2": 0.017319750583821424,
+  "fake/AVGen-Sora_2": 0.016852264723355916,
+  "fake/AVGen-Veo_3.1_fast": 0.017370916871316706,
+  "fake/AVGen-Veo_3.1_quality": 0.017417301244599184,
+  "fake/AVGen-Wan_2.2_HunyuanVideo-Foley": 0.013467441394307288,
+  "fake/AVGen-Wan_2.6": 0.01680432077208554,
+  "fake/DA-BDAnimateDiffLightning": 0.0035477192138587414,
+  "fake/DA-CogVideoX": 0.005033287813175107,
+  "fake/DA-RunwayML": 0.007726855680810322,
+  "fake/DA-StableDiffusion": 0.0035019402738194036,
+  "fake/DA-Veo": 0.008426132361677958,
+  "fake/DA-VideoPoet": 0.00607882554558749,
+  "real/vript": 0.28745283448208925,
+  "real/DA-Pexels": 0.028691492155602048,
+  "real/FF++-real": 0.06439807411872951,
+  "real/Celeb-real": 0.07062534175566663,
+  "real/YouTube-real": 0.04883225748791257
+ }
+}
