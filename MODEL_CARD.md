@@ -470,6 +470,108 @@ ablation hurt (deepfake→real false negatives 10→73), so this isn't assumed.)
   FACESWAP with the correct person flagged, on either side of the frame.
   Real + real stayed REAL. Tracking held each person in 9–10/10 frames.
 
+## Position-only tracking conflates different people across cuts — fixed with a real face-identity embedding (2026-10-24)
+
+**Found live, not in a test suite.** A user ran a real deepfake/face-swap
+check on a cut-heavy promo video (a TV drama trailer, several short scenes,
+different actors). The result showed no per-person breakdown and a single
+REAL verdict — `track_faces`'s position-only matching (described above) had
+silently stitched **four different real actors** into one fake "Person 1"
+track (9 of 10 sampled frames), purely because each one's face happened to
+land within 1.5 face-widths of the previous detection across a scene cut.
+Confirmed directly against the real file: extracted the 10 sampled frames,
+ran the production face detector, and visually inspected each crop — frames
+0/2/3 are one man, 1/4 are one woman, 6/7/9 are a second man, 8 is a second
+woman, none of them the same person as any other.
+
+This is a real correctness risk, not a cosmetic one: per-person scoring's
+whole point is catching one swapped face among real people without
+averaging it away (see above). Silently merging unrelated people defeats
+that — in a compilation where only one scene is a genuine deepfake, its
+signal would get diluted into several unrelated real people's scores.
+
+**Two candidate fixes were measured against the real video before picking
+one, not assumed:**
+1. **Per-frame color histogram correlation** (whole-frame, to detect scene
+   cuts; and separately, just the face crop, to compare appearance
+   directly). Neither worked: whole-frame correlation at genuine cuts
+   (0.18–0.25) overlapped completely with correlation *within* one
+   continuous panning shot (0.39–0.43) — motion inside a shot looks just
+   as different as a hard cut. Face-crop color histograms were worse:
+   different people under similar warm lighting scored *higher* (0.82–0.89)
+   than the same person across one continuous shot (0.46–0.70). Color
+   histograms track lighting, not identity — discarded. (This is the same
+   conclusion the original per-person design above reached testing the face
+   model's own internal features as an identity signal: same-person
+   similarity as low as 0.41, different-person as high as 0.83. A classifier
+   trained to distinguish real/deepfake/faceswap has no reason to also
+   encode identity.)
+2. **A dedicated, pretrained face-verification embedding** (VGGFace2 via
+   `facenet-pytorch`, already used once in this repo for
+   `crop_faces_manipulation.py`'s MTCNN cropping, now wired into the live
+   backend for the first time). Measured on the same real video, with
+   ground truth re-confirmed against the actual face crops: same-person
+   cosine similarity 0.62–0.96, different-person 0.03–0.63 — not a perfect
+   separation (a narrow 0.62–0.63 overlap band) but a real, usable signal,
+   unlike either histogram approach.
+
+**Shipped:** `track_faces` now requires both position proximity (unchanged)
+*and* `FACE_IDENTITY_MIN_SIM = 0.6` embedding similarity to the track's
+first detection before joining a face to it — either condition failing
+starts a new track. `analyze_people` computes one embedding per detected
+face crop via the new `_embed_face()` helper. Re-run against the real video:
+the four actors now come out as four separate tracks (3, 2, 3, and 1
+detections), all under the existing 4-of-10 minimum, so `analyze_people`
+correctly returns `None` and the check falls back to the whole-frame GRU
+path — an honest "no single person was visible consistently enough to score
+individually," not a confident wrong attribution. Re-verified against three
+genuine continuous single-shot FaceForensics clips to confirm no regression:
+all three still track as one person across 9–10/10 frames with the new gate
+active.
+
+**New production dependency, flagged explicitly:** `facenet-pytorch`
+downloads its VGGFace2 weights (~112MB) on first load, cached under
+`~/.cache/torch` — unlike every other checkpoint in this repo, which ships
+via `scp` rather than a runtime download. A production VM needs outbound
+internet on first startup (or the weight file pre-cached) for this path to
+work; if the embedder fails to load, `track_faces` falls back to the
+original position-only behavior rather than crashing (same defensive-load
+pattern as every other model in this file). Added `facenet-pytorch==2.5.3`
+to `backend/requirements.txt`. 4 new backend tests (`test_track_faces_*`
+identity-gating cases, plus an end-to-end `analyze_people` regression test
+reproducing the exact conflation scenario) — 152 passed / 3 skipped
+locally, up from 148/3 before this fix. **Not yet deployed to production**
+— pending a decision on the new dependency/download tradeoff above.
+
+**Known scope boundary, documented rather than built (2026-10-25):** this
+fix stops per-person scoring from *misattributing* identity across a scene
+cut. It does not make per-person scoring work on cut-heavy, multi-scene
+compilation videos (e.g. a TV drama promo cutting between many short
+scenes/actors) — that's a sampling-density limitation, not a tracking bug.
+Every video is still sampled at exactly 10 frames spread evenly across its
+whole duration; a person needs to appear in at least 4 of those 10 to be
+scored individually (`FACE_PRESENCE_MIN_RATIO`). In a compilation where each
+actor is only on screen for a few seconds, no one clears that bar even with
+perfect detection and perfect identity-matching — the check correctly falls
+back to the whole-frame path (an honest "no single person was visible
+consistently enough," not a wrong guess) rather than naming anyone
+specifically.
+
+**Explicit product decision: not fixing this now.** The real fix would be
+scene-aware sampling (detect shot boundaries, sample a few frames per scene
+instead of uniformly across the whole video) — scoped and rejected for now:
+it would need either a new dependency (a quick histogram-based cut detector,
+tried as part of this same session's investigation, did not reliably tell a
+hard cut apart from camera motion within one continuous shot — a real
+detector is a separate, uncalibrated effort) or a hand-built one, and would
+roughly multiply per-video inference/Grad-CAM/embedding compute (more total
+frames analyzed) on a backend that is CPU-only and has already brushed a
+deploy health-check timeout once before. Per-person scoring's validated use
+case remains sustained multi-person content — an interview, a call, two
+people in one continuous shot — where it already works correctly (Celeb-DF++
+side-by-side tests, 9–10/10 frames tracked per person). Revisit only if
+compilation-style uploads turn out to be a meaningful share of real traffic.
+
 ## Compression-robustness evaluation (2026-09-22)
 
 Real-world uploads are rarely pristine — WhatsApp, Instagram, and repeated

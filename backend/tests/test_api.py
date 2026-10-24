@@ -2109,6 +2109,37 @@ def test_track_faces_starts_a_new_person_when_a_face_jumps_too_far():
     assert len(track_faces(frames, max_move=1.5)) == 2
 
 
+def test_track_faces_splits_a_track_when_identity_disagrees_despite_close_position():
+    # Two DIFFERENT people whose faces land in nearly the same screen
+    # position one after another (e.g. across a scene cut in a compilation
+    # video) must not be merged into one track just because the position is
+    # close — this is the real conflation bug found on a real cut-heavy
+    # promo video, where four different people got stitched into one fake
+    # "Person 1" by position alone.
+    boxes = [[(100, 100, 80, 80)], [(105, 102, 80, 80)]]
+    e1 = torch.tensor([1.0, 0.0])
+    e2 = torch.tensor([0.0, 1.0])  # orthogonal: a different identity
+    tracks = track_faces(boxes, per_frame_embeddings=[[e1], [e2]])
+    assert len(tracks) == 2
+
+
+def test_track_faces_still_links_same_identity_when_position_is_close():
+    boxes = [[(100, 100, 80, 80)], [(105, 102, 80, 80)]]
+    e1 = torch.tensor([1.0, 0.0])
+    e2 = torch.tensor([0.9, 0.43589])
+    e2 = e2 / e2.norm()  # cosine sim with e1 ~0.9 — same person, natural frame-to-frame variation
+    tracks = track_faces(boxes, per_frame_embeddings=[[e1], [e2]])
+    assert len(tracks) == 1
+
+
+def test_track_faces_without_embeddings_still_works_position_only():
+    # Backward compatible: callers that don't pass embeddings (or whose
+    # embedder isn't loaded) still get the original position-only behavior.
+    left, right = (100, 100, 80, 80), (600, 100, 80, 80)
+    frames = [[left, right], [right, (110, 105, 80, 80)]]
+    assert len(track_faces(frames)) == 2
+
+
 def test_summarize_person_averages_frames_and_reports_suspicion():
     # MANIPULATION_CLASSES order: deepfake, faceswap, real
     verdict, confidence, scores, suspicion = summarize_person([[0.1, 0.7, 0.2], [0.1, 0.5, 0.4]])
@@ -2133,11 +2164,15 @@ def _two_person_frames(n=10):
     return [(Image.fromarray(arr), i * 0.5) for i in range(n)]
 
 
-def _stub_per_person(monkeypatch, boxes_per_frame):
+def _stub_per_person(monkeypatch, boxes_per_frame, embed_fn=None):
+    """embed_fn(pil_crop) -> torch tensor, defaults to every crop sharing one
+    identity (so existing tests, which only vary position, are unaffected by
+    the identity gate) — pass a real one to test conflation/separation."""
     calls = iter(boxes_per_frame)
     monkeypatch.setattr(main, "_detect_faces", lambda img: next(calls))
     monkeypatch.setattr(main, "face_model", _BrightnessStubModel())
     monkeypatch.setattr(main, "face_detector", object())
+    monkeypatch.setattr(main, "_embed_face", embed_fn or (lambda crop: torch.tensor([1.0, 0.0])))
     monkeypatch.setattr(main, "assess_video_quality", lambda frames, require_face=False: None)
     monkeypatch.setattr(main, "generate_heatmap", lambda model, img, idx, path: {
         "heatmap_path": path, "focus_region": "center", "focus_intensity": 0.5})
@@ -2166,6 +2201,24 @@ def test_analyze_people_returns_none_when_no_one_is_visible_often_enough(monkeyp
     boxes = [[(50, 50, 80, 80)]] + [[] for _ in range(len(frames) - 1)]  # 1 of 10 frames
     _stub_per_person(monkeypatch, boxes)
     assert analyze_people(frames, "mostly_empty.mp4") is None
+
+
+def test_analyze_people_does_not_conflate_different_people_at_the_same_position(monkeypatch):
+    # Regression test for a real bug found on a cut-heavy promo video: a
+    # face box appears in the same screen position across the 10 sampled
+    # frames (the real production sample count), but is actually a
+    # DIFFERENT real person several times over (scene cuts between shots).
+    # Position-only tracking stitched these into one fake "Person 1" and
+    # scored their average — each distinct identity here appears in only 3
+    # of 10 frames (same as the real video that surfaced this bug), under
+    # the 4-frame minimum, so this must now fall back to the whole-frame
+    # path rather than confidently attributing a conflated identity.
+    frames = _two_person_frames(n=10)
+    boxes = [[(50, 50, 80, 80)]] * 9 + [[]]  # same position in 9/10 frames
+    identities = [torch.tensor([1.0, 0.0]), torch.tensor([0.0, 1.0]), torch.tensor([-1.0, 0.0])]
+    embeds = iter([identities[i % 3] for i in range(9)])
+    _stub_per_person(monkeypatch, boxes, embed_fn=lambda crop: next(embeds))
+    assert analyze_people(frames, "scene_cuts.mp4") is None
 
 
 def test_analyze_deepfake_is_uncertain_rather_than_crashing_with_no_models(monkeypatch):

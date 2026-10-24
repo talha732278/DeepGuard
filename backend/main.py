@@ -22,6 +22,7 @@ from moviepy import VideoFileClip
 from pytorch_grad_cam import GradCAM
 from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
 from pytorch_grad_cam.utils.image import show_cam_on_image
+from facenet_pytorch import InceptionResnetV1
 
 import models, schemas, auth
 from database import engine, get_db, Base
@@ -451,6 +452,46 @@ try:
 except cv2.error:
     print(f"WARNING: face detector model not found at {_face_detector_path} — face-presence gating will be unavailable.")
     face_detector = None
+
+# Identity check for per-person tracking (analyze_people/track_faces below):
+# position proximity alone isn't enough to say two detections are the same
+# person -- confirmed on a real cut-heavy promo video, where the pure
+# position-based tracker silently stitched four different people together
+# into one fake "Person 1" because each one's face happened to land near the
+# same screen position across a scene cut. A pretrained face-verification
+# embedding (VGGFace2, via facenet-pytorch -- already used once in this repo
+# for crop_faces_manipulation.py's MTCNN cropping, not previously wired into
+# the live backend) is required to actually catch that: measured cosine
+# similarity on that same real video (9 face crops, 4 distinct people,
+# correct identity confirmed by eye) came out 0.62-0.96 for genuinely same-
+# person pairs and 0.03-0.63 for different-person pairs -- not a perfect
+# separation (a narrow overlap band around 0.62-0.63) but a real, usable
+# signal, unlike a plain color-histogram comparison tried first on the same
+# data, which did not separate identity at all (different people scored
+# 0.82-0.89, same person across one continuous shot scored 0.46-0.70 --
+# dominated by lighting, not identity, so it was discarded).
+FACE_IDENTITY_MIN_SIM = 0.6
+try:
+    face_embedder = InceptionResnetV1(pretrained="vggface2").eval().to(device)
+except Exception as e:
+    print(f"WARNING: face identity embedder unavailable ({e}) — per-person tracking will fall back to position-only matching.")
+    face_embedder = None
+
+_face_embed_transform = transforms.Compose([
+    transforms.Resize((160, 160)),
+    transforms.ToTensor(),
+])
+
+def _embed_face(pil_crop):
+    """L2-normalized 512-dim identity embedding for one face crop, or None
+    if the embedder isn't loaded."""
+    if face_embedder is None:
+        return None
+    x = _face_embed_transform(pil_crop.convert("RGB")).unsqueeze(0).to(device)
+    x = (x - 0.5) / 0.5  # facenet-pytorch's expected [-1, 1] input range
+    with torch.no_grad():
+        e = face_embedder(x)[0]
+    return e / e.norm()
 
 transform = transforms.Compose([
     transforms.Resize((224, 224)),
@@ -1078,21 +1119,33 @@ def _crop_face(pil_image, box, margin=FACE_CROP_MARGIN):
                            min(pil_image.width, x + w + mx), min(pil_image.height, y + h + my)))
 
 
-def track_faces(per_frame_boxes, max_move=TRACK_MAX_MOVE):
+def track_faces(per_frame_boxes, per_frame_embeddings=None, max_move=TRACK_MAX_MOVE, min_sim=FACE_IDENTITY_MIN_SIM):
     """Groups faces across sampled frames into people. per_frame_boxes is one
     list of (x, y, w, h) boxes per frame. Returns a list of tracks, each a
-    list of (frame_index, box_index). Each face joins the nearest track whose
+    list of (frame_index, box_index). A face joins the nearest track whose
     last-seen center is within max_move face widths (one face per track per
-    frame, closest pairs first); anything left starts a new track."""
-    tracks = []  # each: {"last": box, "dets": [(fi, bi), ...]}
+    frame, closest pairs first) AND, when per_frame_embeddings is given,
+    whose identity embedding cosine-similarity to that track's first
+    detection is at least min_sim -- position proximity alone isn't enough:
+    on a real cut-heavy video, two different people's faces landing near the
+    same screen position across a scene cut were otherwise silently stitched
+    into one track (see the comment above FACE_IDENTITY_MIN_SIM). Anything
+    left unmatched starts a new track."""
+    tracks = []  # each: {"last": box, "embed": first detection's embedding, "dets": [(fi, bi), ...]}
     for fi, boxes in enumerate(per_frame_boxes):
+        embeds = per_frame_embeddings[fi] if per_frame_embeddings is not None else [None] * len(boxes)
         pairs = []
         for ti, tr in enumerate(tracks):
             lx, ly, lw, lh = tr["last"]
             for bi, (x, y, w, h) in enumerate(boxes):
                 dist = np.hypot((x + w / 2) - (lx + lw / 2), (y + h / 2) - (ly + lh / 2)) / max(lw, w)
-                if dist <= max_move:
-                    pairs.append((dist, ti, bi))
+                if dist > max_move:
+                    continue
+                if tr["embed"] is not None and embeds[bi] is not None:
+                    sim = float((tr["embed"] * embeds[bi]).sum())
+                    if sim < min_sim:
+                        continue
+                pairs.append((dist, ti, bi))
         used_t, used_b = set(), set()
         for _, ti, bi in sorted(pairs):
             if ti in used_t or bi in used_b:
@@ -1103,7 +1156,7 @@ def track_faces(per_frame_boxes, max_move=TRACK_MAX_MOVE):
             used_b.add(bi)
         for bi, box in enumerate(boxes):
             if bi not in used_b:
-                tracks.append({"last": box, "dets": [(fi, bi)]})
+                tracks.append({"last": box, "embed": embeds[bi], "dets": [(fi, bi)]})
     return [tr["dets"] for tr in tracks]
 
 
@@ -1130,8 +1183,12 @@ def analyze_people(frames, filename):
     Returns None when no person is visible in enough frames to score (the
     caller then falls back to the whole-frame path)."""
     per_frame_boxes = [_detect_faces(f) for f, _ in frames]
+    per_frame_embeddings = [
+        [_embed_face(_crop_face(frames[fi][0], box)) for box in boxes]
+        for fi, boxes in enumerate(per_frame_boxes)
+    ]
     min_frames = max(1, int(np.ceil(len(frames) * FACE_PRESENCE_MIN_RATIO)))
-    tracks = [t for t in track_faces(per_frame_boxes) if len(t) >= min_frames]
+    tracks = [t for t in track_faces(per_frame_boxes, per_frame_embeddings) if len(t) >= min_frames]
     if not tracks:
         return None
     # Left-to-right numbering by where each person first appears, so
