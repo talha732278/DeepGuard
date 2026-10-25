@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import App from './App';
+import { badgeClass } from './utils/dashboardHelpers';
 
 // App renders BrowserRouter internally; jsdom's default test URL is
 // http://localhost/, so this exercises the "/" (Landing) route.
@@ -13,4 +14,16 @@ test('shows Log In and Sign Up links when logged out', () => {
   render(<App />);
   expect(screen.getByText('Log In')).toBeInTheDocument();
   expect(screen.getByText('Sign Up Free')).toBeInTheDocument();
+});
+
+describe('badgeClass — fact-check verdicts', () => {
+  it('maps SUPPORTED to the real (green) class', () => {
+    expect(badgeClass('SUPPORTED')).toBe('real');
+  });
+  it('maps CONTRADICTED to the fake (red) class', () => {
+    expect(badgeClass('CONTRADICTED')).toBe('fake');
+  });
+  it('maps UNCLEAR to the uncertain (amber) class', () => {
+    expect(badgeClass('UNCLEAR')).toBe('uncertain');
+  });
 });

@@ -17,6 +17,9 @@ export const badgeClass = (verdict) => {
   if (v === 'fake') return 'fake';
   if (v === 'spoof') return 'fake';
   if (v === 'uncertain') return 'uncertain';
+  if (v === 'supported') return 'real';
+  if (v === 'contradicted') return 'fake';
+  if (v === 'unclear') return 'uncertain';
   return '';
 };
 
