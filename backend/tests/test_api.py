@@ -2305,3 +2305,74 @@ def test_search_brave_returns_empty_list_on_request_failure(monkeypatch):
 
     monkeypatch.setattr(fact_check.urllib_request, "urlopen", _raise)
     assert fact_check.search_brave("anything") == []
+
+
+class _FakeToolUseBlock:
+    def __init__(self, input_dict):
+        self.type = "tool_use"
+        self.input = input_dict
+
+
+class _FakeMessage:
+    def __init__(self, input_dict):
+        self.content = [_FakeToolUseBlock(input_dict)]
+
+
+class _FakeMessagesAPI:
+    def __init__(self, input_dict):
+        self._input_dict = input_dict
+        self.last_kwargs = None
+
+    def create(self, **kwargs):
+        self.last_kwargs = kwargs
+        return _FakeMessage(self._input_dict)
+
+
+class _FakeAnthropicClient:
+    def __init__(self, input_dict):
+        self.messages = _FakeMessagesAPI(input_dict)
+
+
+def test_ask_claude_returns_structured_verdict_without_an_api_key(monkeypatch):
+    monkeypatch.setattr(fact_check, "ANTHROPIC_API_KEY", None)
+    result = fact_check.ask_claude("claim", [{"title": "t", "url": "u", "snippet": "s"}])
+    assert result["verdict"] == "UNCLEAR"
+    assert "DEV MODE" in result["explanation"] or "not configured" in result["explanation"].lower()
+    assert result["cited_source_indices"] == []
+
+
+def test_ask_claude_parses_the_tool_use_response(monkeypatch):
+    monkeypatch.setattr(fact_check, "ANTHROPIC_API_KEY", "fake-key-for-test")
+    fake_client = _FakeAnthropicClient({
+        "verdict": "SUPPORTED", "explanation": "Source 1 confirms this directly.",
+        "cited_source_indices": [0],
+    })
+    monkeypatch.setattr(fact_check, "_get_anthropic_client", lambda: fake_client)
+
+    sources = [{"title": "A", "url": "https://a.example", "snippet": "confirms it"}]
+    result = fact_check.ask_claude("the claim", sources)
+
+    assert result == {
+        "verdict": "SUPPORTED", "explanation": "Source 1 confirms this directly.",
+        "cited_source_indices": [0],
+    }
+    # No vision block when no image_path is given.
+    sent_messages = fake_client.messages.last_kwargs["messages"]
+    user_content = sent_messages[0]["content"]
+    assert isinstance(user_content, str) or all(b["type"] != "image" for b in user_content)
+
+
+def test_ask_claude_falls_back_to_unclear_on_api_error(monkeypatch):
+    monkeypatch.setattr(fact_check, "ANTHROPIC_API_KEY", "fake-key-for-test")
+
+    class _RaisingMessagesAPI:
+        def create(self, **kwargs):
+            raise RuntimeError("simulated API failure")
+
+    class _RaisingClient:
+        messages = _RaisingMessagesAPI()
+
+    monkeypatch.setattr(fact_check, "_get_anthropic_client", lambda: _RaisingClient())
+    result = fact_check.ask_claude("claim", [{"title": "t", "url": "u", "snippet": "s"}])
+    assert result["verdict"] == "UNCLEAR"
+    assert result["cited_source_indices"] == []

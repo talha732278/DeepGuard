@@ -2,6 +2,7 @@
 Claude Haiku 4.5 to weigh it against the claim. See
 docs/superpowers/specs/2026-10-25-fact-checking-assistant-design.md for
 the full design and the cost model that drove these choices."""
+import base64
 import json
 import os
 from urllib import request as urllib_request, error as urllib_error, parse as urllib_parse
@@ -39,3 +40,89 @@ def search_brave(claim: str) -> list[dict]:
         {"title": r.get("title", ""), "url": r.get("url", ""), "snippet": r.get("description", "")}
         for r in results
     ]
+
+
+CLAUDE_MODEL = "claude-haiku-4-5"
+
+FACT_CHECK_TOOL = {
+    "name": "report_fact_check",
+    "description": "Report the fact-check verdict for the claim, based only on the provided sources.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "verdict": {"type": "string", "enum": ["SUPPORTED", "CONTRADICTED", "UNCLEAR"]},
+            "explanation": {"type": "string", "description": "One or two sentences, plain language."},
+            "cited_source_indices": {
+                "type": "array", "items": {"type": "integer"},
+                "description": "0-based indices into the provided source list that support this verdict.",
+            },
+        },
+        "required": ["verdict", "explanation", "cited_source_indices"],
+        "additionalProperties": False,
+    },
+    "strict": True,
+}
+
+_UNCLEAR_FALLBACK = {"verdict": "UNCLEAR", "explanation": None, "cited_source_indices": []}
+
+
+def _get_anthropic_client():
+    """Thin, monkeypatchable seam — tests replace this instead of the
+    whole anthropic module, so the request/response shape stays exactly
+    what the real SDK produces."""
+    import anthropic
+    return anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+
+
+def ask_claude(claim: str, sources: list[dict], image_path: str | None = None) -> dict:
+    """Asks Claude Haiku 4.5 to weigh the claim against the given sources
+    (and an optional image, for the media-upload case) and return a
+    structured verdict via forced tool use. Never raises: a missing key or
+    any API-side failure degrades to an honest UNCLEAR with an explanation
+    saying the check couldn't complete, rather than a 500 for the
+    endpoint."""
+    if not ANTHROPIC_API_KEY:
+        print(f"DEV MODE: ANTHROPIC_API_KEY not set — would have fact-checked: {claim!r}")
+        return {**_UNCLEAR_FALLBACK, "explanation": "DEV MODE: Claude API key not configured."}
+
+    sources_block = "\n".join(
+        f"[{i}] {s['title']} ({s['url']})\n{s['snippet']}" for i, s in enumerate(sources)
+    )
+    content = [{
+        "type": "text",
+        "text": (
+            f"Claim to check: {claim}\n\n"
+            f"Sources found via web search:\n{sources_block}\n\n"
+            "Based only on these sources (and the attached image, if any), call "
+            "report_fact_check with your verdict."
+        ),
+    }]
+    if image_path:
+        with open(image_path, "rb") as f:
+            image_b64 = base64.standard_b64encode(f.read()).decode("utf-8")
+        content.insert(0, {
+            "type": "image",
+            "source": {"type": "base64", "media_type": "image/jpeg", "data": image_b64},
+        })
+
+    try:
+        client = _get_anthropic_client()
+        response = client.messages.create(
+            model=CLAUDE_MODEL,
+            max_tokens=1024,
+            tools=[FACT_CHECK_TOOL],
+            tool_choice={"type": "tool", "name": "report_fact_check"},
+            messages=[{"role": "user", "content": content}],
+        )
+    except Exception as e:
+        print(f"WARNING: fact-check Claude call failed: {e}")
+        return {**_UNCLEAR_FALLBACK, "explanation": "The fact-check could not be completed. Please try again."}
+
+    for block in response.content:
+        if block.type == "tool_use":
+            return {
+                "verdict": block.input["verdict"],
+                "explanation": block.input["explanation"],
+                "cited_source_indices": block.input["cited_source_indices"],
+            }
+    return {**_UNCLEAR_FALLBACK, "explanation": "The fact-check could not be completed. Please try again."}
