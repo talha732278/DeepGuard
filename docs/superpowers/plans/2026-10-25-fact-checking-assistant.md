@@ -1506,10 +1506,7 @@ git commit -m "Add the standalone Fact Check page, route, and sidebar nav item"
 
 - [ ] **Step 1: Write the failing test**
 
-Check `Overview.test.js` first for its existing stats-fixture shape (likely an `emptyStats`/mock-stats object from `test-utils/renderWithProviders.js`) and extend that fixture with the new fields, then add:
-
-```javascript
-Add to `frontend/src/pages/dashboard/Overview.test.js`, matching its existing `getMyStats`/`emptyStats`/`renderWithProviders` pattern exactly (see e.g. the test at line 42, "shows real totals, verdict breakdown, and trust signals from the API"):
+Check `Overview.test.js` first for its existing stats-fixture shape (likely an `emptyStats`/mock-stats object from `test-utils/renderWithProviders.js`) and extend that fixture with the new fields, then add it to `frontend/src/pages/dashboard/Overview.test.js`, matching its existing `getMyStats`/`emptyStats`/`renderWithProviders` pattern exactly (see e.g. the test at line 42, "shows real totals, verdict breakdown, and trust signals from the API"):
 
 ```javascript
 test('shows the daily fact-check usage counter', async () => {
