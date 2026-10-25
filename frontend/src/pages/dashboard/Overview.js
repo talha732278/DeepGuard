@@ -23,7 +23,10 @@ function Overview() {
             <div className="error-message">{statsError}</div>
           </>
         ) : (
-          <div className="empty-state">Loading your dashboard…</div>
+          <div className="empty-state">
+            <span className="spinner spinner-on-panel" style={{ verticalAlign: -2, marginRight: 8 }} />
+            Loading your dashboard…
+          </div>
         )}
       </motion.div>
     );

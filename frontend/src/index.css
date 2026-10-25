@@ -200,6 +200,15 @@ a { color: inherit; text-decoration: none; }
   animation: spin 0.7s linear infinite;
 }
 
+/* Same spinner, recolored for sitting directly on the page background
+   (--panel) instead of inside a solid pink button -- the default
+   rgba(20,20,15,..)/--pink-ink pair is tuned for that pink backdrop and
+   is barely visible outside it. */
+.spinner-on-panel {
+  border-color: var(--line-bright);
+  border-top-color: var(--pink);
+}
+
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* --- Auth pages --- */
@@ -973,11 +982,14 @@ a { color: inherit; text-decoration: none; }
 
 .profile-activity-bar:hover { opacity: 1; }
 
-/* Always a dark bubble with light text, regardless of theme — reuses the
-   --invert-* fixed tokens with roles swapped from their button-hover use
-   (there: light bg/dark text; here: dark bg/light text), since both
-   values are theme-invariant either way. */
-.profile-activity-bar[data-tooltip]::after {
+/* Shared custom-tooltip pattern — always a dark bubble with light text,
+   regardless of theme (reuses the --invert-* fixed tokens with roles
+   swapped from their button-hover use: there, light bg/dark text; here,
+   dark bg/light text — both values are theme-invariant either way).
+   Apply `data-tooltip="..."` plus `position: relative` to any element
+   that should show this tooltip above itself on hover, e.g.
+   .profile-activity-bar and .timeline-seg. */
+[data-tooltip]::after {
   content: attr(data-tooltip);
   position: absolute;
   bottom: calc(100% + 8px);
@@ -996,9 +1008,9 @@ a { color: inherit; text-decoration: none; }
   transition: opacity 0.15s ease-out;
 }
 
-.profile-activity-bar[data-tooltip]:hover::after { opacity: 1; }
+[data-tooltip]:hover::after { opacity: 1; }
 
-.profile-activity-bar[data-tooltip]::before {
+[data-tooltip]::before {
   content: "";
   position: absolute;
   bottom: 100%;
@@ -1012,7 +1024,7 @@ a { color: inherit; text-decoration: none; }
   transition: opacity 0.15s ease-out;
 }
 
-.profile-activity-bar[data-tooltip]:hover::before { opacity: 1; }
+[data-tooltip]:hover::before { opacity: 1; }
 
 .card {
   background: var(--panel);
@@ -1421,7 +1433,7 @@ a { color: inherit; text-decoration: none; }
   background: var(--panel2);
 }
 
-.timeline-seg { flex: 1; cursor: pointer; border-radius: 2px; transition: transform 0.1s, outline-color 0.1s; outline: 2px solid transparent; outline-offset: 1px; }
+.timeline-seg { position: relative; flex: 1; cursor: pointer; border-radius: 2px; transition: transform 0.1s, outline-color 0.1s; outline: 2px solid transparent; outline-offset: 1px; }
 .timeline-seg.real { background: var(--green); }
 .timeline-seg.mid { background: var(--amber); }
 .timeline-seg.bad { background: var(--red); }

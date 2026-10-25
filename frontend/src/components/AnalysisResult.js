@@ -225,7 +225,7 @@ function AnalysisResult({ result, onResultChange, onError }) {
                       <div
                         key={i}
                         className={`timeline-seg ${timelineBucket(entry.fake_pct)} ${selectedFrame === entry ? 'selected' : ''}`}
-                        title={`${formatTimestamp(entry.time)}${entry.person ? ` — Person ${entry.person}` : ''} — ${timelineLabel(entry.fake_pct)} (${entry.fake_pct}% fake signal) — click to inspect`}
+                        data-tooltip={`${formatTimestamp(entry.time)}${entry.person ? ` — Person ${entry.person}` : ''} — ${timelineLabel(entry.fake_pct)} (${entry.fake_pct}% fake signal) — click to inspect`}
                         onClick={() => entry.heatmap_path && setSelectedFrame(entry)}
                         role={entry.heatmap_path ? 'button' : undefined}
                       />
