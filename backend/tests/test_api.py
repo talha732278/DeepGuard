@@ -2496,6 +2496,79 @@ def test_fact_check_rejects_another_users_upload_id(monkeypatch):
     assert resp.status_code == 404
 
 
+@pytest.mark.skipif(not os.path.exists(SAMPLE_IMAGE), reason="sample data not present on this machine")
+def test_fact_check_with_fresh_image_upload(monkeypatch):
+    """Posting a raw file (no upload_id) for an image takes the
+    validate-and-save-new-file sub-path: the uploaded file is verified via
+    PIL and used directly as the media (media_path = file_path), so it must
+    be kept on disk afterwards — mirroring the upload_id-reuse sub-path,
+    which also just points at an already-saved file."""
+    _, headers = _signup_and_login("factfreshimg")
+    captured = {}
+    def _fake_run(claim, image_path=None):
+        captured["image_path"] = image_path
+        return {"verdict": "UNCLEAR", "explanation": "e", "sources": []}
+    monkeypatch.setattr(main.fact_check, "run_fact_check", _fake_run)
+
+    with open(SAMPLE_IMAGE, "rb") as f:
+        resp = client.post(
+            "/fact-check", headers=headers,
+            data={"claim": "this photo is AI-generated"},
+            files={"file": ("fresh_fact_check.jpg", f, "image/jpeg")},
+        )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["verdict"] == "UNCLEAR"
+    saved_path = os.path.join(main.UPLOAD_DIR, "fresh_fact_check.jpg")
+    assert captured["image_path"] == saved_path  # used directly, not a derived copy
+    assert os.path.exists(saved_path)  # kept, exactly like the upload_id sub-path
+
+
+@pytest.mark.skipif(not os.path.exists(DEEPFAKE_VIDEO), reason="sample video not present on this machine")
+def test_fact_check_with_fresh_video_upload_extracts_frame_and_deletes_original(monkeypatch):
+    """Posting a raw video file takes the video sub-path: a middle frame is
+    extracted and used as the media. Nothing references the full original
+    video once that frame exists, so it must be deleted rather than leaked
+    into uploads/ forever (the orphaned-video-file leak fix)."""
+    _, headers = _signup_and_login("factfreshvid")
+    captured = {}
+    def _fake_run(claim, image_path=None):
+        captured["image_path"] = image_path
+        return {"verdict": "UNCLEAR", "explanation": "e", "sources": []}
+    monkeypatch.setattr(main.fact_check, "run_fact_check", _fake_run)
+
+    with open(DEEPFAKE_VIDEO, "rb") as f:
+        resp = client.post(
+            "/fact-check", headers=headers,
+            data={"claim": "this video is a deepfake"},
+            files={"file": ("fresh_fact_check_video.mp4", f, "video/mp4")},
+        )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["verdict"] == "UNCLEAR"
+    original_path = os.path.join(main.UPLOAD_DIR, "fresh_fact_check_video.mp4")
+    assert not os.path.exists(original_path)  # the leak fix: original video is gone
+    frame_path = os.path.join(main.UPLOAD_DIR, "factcheck_frame_fresh_fact_check_video.mp4.jpg")
+    assert captured["image_path"] == frame_path  # the extracted frame, not the deleted video
+    assert os.path.exists(frame_path)  # kept instead of the original
+
+
+def test_fact_check_rejects_invalid_file_and_cleans_up_the_upload():
+    """The validate-and-save-new-file sub-path's failure branch: an invalid
+    file is rejected with 400 and the just-saved file must not be left
+    behind on disk (same cleanup instinct the leak fix applies to the
+    success path)."""
+    _, headers = _signup_and_login("factbadfile")
+    resp = client.post(
+        "/fact-check", headers=headers,
+        data={"claim": "x"},
+        files={"file": ("not_a_real_file.jpg", b"this is definitely not an image", "image/jpeg")},
+    )
+    assert resp.status_code == 400
+    assert "valid image or video" in resp.json()["detail"].lower()
+    assert not os.path.exists(os.path.join(main.UPLOAD_DIR, "not_a_real_file.jpg"))
+
+
 def test_fact_check_enforces_the_daily_cap(monkeypatch):
     _, headers = _signup_and_login("factcap")
     monkeypatch.setattr(main.fact_check, "run_fact_check", lambda claim, image_path=None: {

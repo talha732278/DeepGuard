@@ -1750,6 +1750,7 @@ def fact_check_endpoint(
                 mid_frame = frames[len(frames) // 2][0]
                 media_path = os.path.join(UPLOAD_DIR, f"factcheck_frame_{file.filename}.jpg")
                 mid_frame.convert("RGB").save(media_path, quality=90)
+                os.remove(file_path)  # original video is fully superseded by the extracted frame
             else:
                 pil_image = Image.open(file_path)
                 pil_image.verify()
