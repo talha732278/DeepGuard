@@ -2376,3 +2376,29 @@ def test_ask_claude_falls_back_to_unclear_on_api_error(monkeypatch):
     result = fact_check.ask_claude("claim", [{"title": "t", "url": "u", "snippet": "s"}])
     assert result["verdict"] == "UNCLEAR"
     assert result["cited_source_indices"] == []
+
+
+class _FakeTextBlock:
+    def __init__(self, text):
+        self.type = "text"
+        self.text = text
+
+
+def test_ask_claude_falls_back_to_unclear_when_response_has_no_tool_use_block(monkeypatch):
+    monkeypatch.setattr(fact_check, "ANTHROPIC_API_KEY", "fake-key-for-test")
+
+    class _NoToolUseMessage:
+        def __init__(self):
+            self.content = [_FakeTextBlock("I can't help with that request.")]
+
+    class _NoToolUseMessagesAPI:
+        def create(self, **kwargs):
+            return _NoToolUseMessage()
+
+    class _NoToolUseClient:
+        messages = _NoToolUseMessagesAPI()
+
+    monkeypatch.setattr(fact_check, "_get_anthropic_client", lambda: _NoToolUseClient())
+    result = fact_check.ask_claude("claim", [{"title": "t", "url": "u", "snippet": "s"}])
+    assert result["verdict"] == "UNCLEAR"
+    assert result["cited_source_indices"] == []
