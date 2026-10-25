@@ -30,6 +30,7 @@ from main import (
     audio_model, AUDIO_NORM_MEAN, AUDIO_SAMPLE_RATE,
     assess_audio_quality, predict_audio, build_audio_explanation,
     AUDIO_CONFIDENT_SPOOF_THRESHOLD,
+    analyze_ai_generated_video, SYNTHETIC_VIDEO_THRESHOLD,
 )
 from report import (
     _timeline_label, _format_timestamp, _build_timeline_segments, _format_timeline_summary,
@@ -845,6 +846,65 @@ def test_analyze_video_ai_generated_real_model_inference():
     # face detection only runs on the deepfake/face-swap check — this
     # model isn't face-specific, so there's genuinely nothing to report
     assert meta["face_count"] is None
+
+
+class _FakeSyntheticModel:
+    """Stands in for the real synthetic_model so analyze_ai_generated_video's
+    threshold decision can be tested at exact scores, the same pattern as
+    _FakeAudioModel below."""
+    def __init__(self, fake_score):
+        p0 = fake_score  # class index 0 is "fake"/synthetic, per MANIPULATION_CLASSES ordering
+        p1 = 1 - p0
+        self.logits = torch.tensor([[math.log(max(p0, 1e-9)), math.log(max(p1, 1e-9))]])
+
+    def __call__(self, x):
+        return self.logits
+
+
+def _noise_frames(n=3):
+    """Real, readable (non-blank, non-blurry) synthetic frames — passes
+    assess_image_quality so the threshold logic is actually reached rather
+    than short-circuiting to a quality-gated UNCERTAIN."""
+    rng = np.random.default_rng(0)
+    frames = []
+    for i in range(n):
+        arr = rng.integers(0, 256, (300, 300, 3), dtype="uint8")
+        frames.append((Image.fromarray(arr, "RGB"), float(i)))
+    return frames
+
+
+def _fake_generate_heatmap(model, pil_image, predicted_class_index, save_path):
+    """Stands in for the real Grad-CAM generate_heatmap, which needs a real
+    CNN's intermediate layers (layer4) to hook into -- not something a
+    simple logits-only fake model can support. The threshold decision
+    under test happens entirely in the scoring loop before this runs, so
+    this just needs to look like a successful heatmap write."""
+    pil_image.resize((8, 8)).save(save_path)
+    return {"heatmap_path": save_path, "focus_region": "center", "focus_intensity": 0.5}
+
+
+def test_analyze_ai_generated_video_flags_just_above_the_calibrated_threshold(monkeypatch):
+    import main
+    score = min(SYNTHETIC_VIDEO_THRESHOLD + 0.01, 0.999)
+    monkeypatch.setattr(main, "synthetic_model", _FakeSyntheticModel(score))
+    monkeypatch.setattr(main, "generate_heatmap", _fake_generate_heatmap)
+    result = analyze_ai_generated_video(_noise_frames(), "fake.mp4")
+    assert result["verdict"] == "AI-GENERATED"
+
+
+def test_analyze_ai_generated_video_treats_scores_at_or_below_threshold_as_real(monkeypatch):
+    """The comparison is a strict >, so a score at or just below the
+    calibrated threshold stays REAL, matching the old 0.5-boundary
+    behavior's semantics, just recalibrated. (Not tested at the exact
+    floating-point threshold value itself -- the fake model reconstructs
+    its score via a log/softmax round-trip, which can land a hair off
+    the literal float; "comfortably below" is the meaningful case.)"""
+    import main
+    score = max(SYNTHETIC_VIDEO_THRESHOLD - 0.05, 0.001)
+    monkeypatch.setattr(main, "synthetic_model", _FakeSyntheticModel(score))
+    monkeypatch.setattr(main, "generate_heatmap", _fake_generate_heatmap)
+    result = analyze_ai_generated_video(_noise_frames(), "real.mp4")
+    assert result["verdict"] == "REAL"
 
 
 def test_analyze_video_rejects_invalid_detection_type():

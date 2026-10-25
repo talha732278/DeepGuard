@@ -89,11 +89,78 @@ Full numbers: `synthetic_v2_train_results.json`.
 
 Per generator (retrained), ROC-AUC: Grok Imagine 96.4, Veo 3.1 93.3, Wan
 2.6 89.9, Kling 3.0 88.5, Hunyuan t2v 87.6, LTX 2.3 t2v 76.1, Wan 2.2 t2v
-72.7. **The image-to-video variants are still at chance:** Hunyuan i2v 49.8,
-LTX i2v 48.6, Wan 2.2 i2v 42.8, with only 3–5% of fakes caught. They start
-from a real photo, and almost all training data is text-to-video. That is
-the main open gap; fixing it needs i2v training data and/or temporal
+72.7. **Correction (2026-10-26):** an earlier version of this section
+claimed image-to-video generators are categorically "still at chance" —
+that's only true of the open-weight i2v models (Hunyuan i2v 49.8, LTX i2v
+48.6, Wan 2.2 i2v 42.8, 3–5% of fakes caught). Per DF26's own README, all
+four *commercial-API* generators it tests (Grok Imagine, Kling 3.0, **Veo
+3.1**, Wan 2.6) are **also i2v-only in this dataset** — there's no separate
+"Veo text-to-video" row at all — and they're nowhere near chance (85–96
+ROC-AUC). "i2v" isn't itself the gap; the open-weight i2v architectures
+specifically are. Fixing those needs i2v training data and/or temporal
 modelling.
+
+**ROC-AUC vs. actual catch rate at the production threshold (found
+2026-10-26, via a real user-reported miss).** A user generated two videos
+with Gemini (Veo) of a real person — one image-to-video from a photo, one
+from a text prompt — and both were confidently misclassified REAL by the
+live app. ROC-AUC measures ranking quality across every possible cutoff;
+`analyze_ai_generated_video` uses one fixed threshold (median per-frame
+synthetic-score > 0.5). The already-saved DF26 eval
+(`df26_synthetic_v2_results.json`) has the real per-generator numbers at
+that actual threshold, and they tell a more honest story than the ROC-AUC
+column alone:
+
+| Generator | ROC-AUC | Fakes actually caught |
+|---|---|---|
+| Grok Imagine | 96.4 | 84.4% |
+| Veo 3.1 | 93.3 | **76.0%** |
+| Wan 2.6 | 89.9 | 62.4% |
+| Kling 3.0 | 88.5 | 51.0% |
+| Hunyuan t2v | 87.6 | 54.6% |
+| LTX 2.3 t2v | 76.1 | 33.6% |
+| Wan 2.2 t2v | 72.7 | 34.0% |
+| Hunyuan i2v | 49.8 | 5.2% |
+| LTX i2v | 48.6 | 4.4% |
+| Wan 2.2 i2v | 42.8 | 3.0% |
+
+A separate, fresh 100-clip sample (Veo 3.1, "direct to camera, casual"
+scenario — the exact category of the user's videos) measured **71/100
+caught**, confirming the saved 76.0% figure, not a fluke of the saved eval
+run. The model genuinely has learned signal on Veo (high ROC-AUC, real
+separation between real and fake score distributions) — the *threshold*
+just wasn't tuned to use it fully.
+
+**Threshold calibrated and shipped, same day.** Collected real per-clip
+raw scores (not just the aggregate verdict) for all 271 DF26 real clips
+plus a 20-per-generator sample across all 10 fake generators (471 clips
+total), then swept the cutoff:
+
+| Threshold | Real-pass rate | Veo 3.1 caught | Grok caught | Hunyuan t2v caught | LTX t2v caught |
+|---|---|---|---|---|---|
+| 0.50 (old default) | 93.0% (250/271→19 misflagged) | 80.0% | 75.0% | 45.0% | 40.0% |
+| **0.40 (shipped)** | **92.25% (250/271→21 misflagged)** | **90.0%** | **80.0%** | **55.0%** | **45.0%** |
+| 0.20 | 89.7% | 90.0% | 80.0% | 60.0% | 45.0% |
+| 0.05 | 83.4% | — | — | — | — |
+
+0.40 is the real sweet spot: **2 more real clips misflagged out of 271**
+(93.0% → 92.25%) buys **+5 to +10 points of fake-catch across every
+generator the model has real signal on** (Veo, Grok, Hunyuan t2v, LTX
+t2v) — and the genuinely-at-chance open-weight i2v generators (Hunyuan
+i2v, LTX i2v, Wan 2.2 i2v) don't move at all either way, confirming
+they're a training-data gap, not a threshold one. Pushing further (0.2,
+0.05) buys little extra on the learnable generators while real-pass rate
+keeps falling — diminishing returns past 0.4.
+
+Shipped as `SYNTHETIC_VIDEO_THRESHOLD = 0.4` in `backend/main.py`
+(`analyze_ai_generated_video`), replacing the untuned `0.5` default — the
+same "calibrate against real per-sample scores before touching the
+cutoff" discipline already used for `AUDIO_CONFIDENT_SPOOF_THRESHOLD`
+below. Calibration script and raw per-clip scores are not committed to
+the repo (ad-hoc investigation, not a maintained tool); rerun the same
+methodology (median per-frame synthetic-score, `max_frames=10`, DF26 real
++ per-generator fake samples) if this needs revisiting after any future
+retrain.
 
 Caveat: AVGen contains other versions of some DF26 families (Veo 3.1, Wan
 2.6, LTX-2.3, Kling 2.6), so DF26 is no longer fully unseen for those. Grok

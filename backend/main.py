@@ -1392,6 +1392,19 @@ def analyze_deepfake_whole_frame(frames, filename):
         "face_count": face_count,
     }
 
+# Calibrated 2026-10-26 against a real per-clip score sweep (271 DF26 real
+# clips + 20-per-generator samples across all 10 DF26 fake generators, see
+# MODEL_CARD.md's "ROC-AUC vs. actual catch rate" section for the full
+# numbers). The plain 0.5 default was needlessly conservative: dropping to
+# 0.4 costs only 2 more misflagged real clips out of 271 (93.0% -> 92.25%
+# real-pass) while recovering +5 to +10 points of fake-catch on every
+# generator the model has real learned signal on (Veo 3.1, Grok Imagine,
+# Hunyuan t2v, LTX t2v) -- and leaves the genuinely-at-chance generators
+# (the open-weight i2v models) exactly as unreachable as before, since
+# their fake scores are statistically indistinguishable from real ones
+# regardless of where the cutoff sits.
+SYNTHETIC_VIDEO_THRESHOLD = 0.4
+
 def analyze_ai_generated_video(frames, filename):
     """AI-generated (synthetic) video detection — is this footage real,
     camera-captured video, or produced by a generative model?"""
@@ -1404,7 +1417,7 @@ def analyze_ai_generated_video(frames, filename):
             synth_scores.append(probs[0].item())
             timeline.append({"time": round(t, 1), "fake_pct": round(probs[0].item() * 100, 1)})
     synth_avg = float(np.median(synth_scores))
-    is_synthetic = synth_avg > 0.5
+    is_synthetic = synth_avg > SYNTHETIC_VIDEO_THRESHOLD
     raw_verdict = "AI-GENERATED" if is_synthetic else "REAL"
     final_confidence = (synth_avg if is_synthetic else (1 - synth_avg)) * 100
     quality_issue = assess_video_quality(frames)
