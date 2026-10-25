@@ -444,6 +444,17 @@ LTX 2.3, Wan 2.2) — none represented in either model's training data
 `VideoPoet`). DF26's license is evaluation-only — this measures the
 models, it never trains on DF26.
 
+**Gap, named explicitly (2026-10-26): the image model has no equivalent
+unseen-generator evaluation at all.** Only the two video models were ever
+checked against generators they'd never seen — DF26 is video-only, and no
+comparable held-out, generator-labeled image benchmark has been sourced
+or run. The image model's 91.68% accuracy / 0.9744 ROC-AUC above is
+in-distribution only (OpenFake's own held-out split), the same caveat
+this section opens with. This isn't "checked and found fine" — it's
+untested. Don't read the image model's in-distribution number as
+evidence it generalizes to generators (newer Midjourney/Flux/etc.) the
+way the video numbers above are backed by a real cross-generator check.
+
 `evaluate_video_models_df26.py` mirrors `backend/main.py`'s exact
 inference logic (same frame sampling, GRU feature-sequence aggregation,
 median aggregation) rather than an approximation, and treats the

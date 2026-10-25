@@ -109,61 +109,71 @@
             "n_real": 271,
             "n_fake": 199,
             "accuracy_pct": 89.36,
-            "roc_auc_pct": 96.41
+            "roc_auc_pct": 96.41,
+            "fake_caught_pct": 84.42
           },
           "HunyuanVideo_1.5_14b_i2v": {
             "n_real": 271,
             "n_fake": 271,
             "accuracy_pct": 49.08,
-            "roc_auc_pct": 49.78
+            "roc_auc_pct": 49.78,
+            "fake_caught_pct": 5.17
           },
           "HunyuanVideo_1.5_14b_t2v": {
             "n_real": 271,
             "n_fake": 271,
             "accuracy_pct": 73.8,
-            "roc_auc_pct": 87.58
+            "roc_auc_pct": 87.58,
+            "fake_caught_pct": 54.61
           },
           "Kling_3.0": {
             "n_real": 271,
             "n_fake": 198,
             "accuracy_pct": 75.27,
-            "roc_auc_pct": 88.48
+            "roc_auc_pct": 88.48,
+            "fake_caught_pct": 51.01
           },
           "LTX_2.3_distilled_i2v": {
             "n_real": 271,
             "n_fake": 271,
             "accuracy_pct": 48.71,
-            "roc_auc_pct": 48.61
+            "roc_auc_pct": 48.61,
+            "fake_caught_pct": 4.43
           },
           "LTX_2.3_distilled_t2v": {
             "n_real": 271,
             "n_fake": 271,
             "accuracy_pct": 63.28,
-            "roc_auc_pct": 76.12
+            "roc_auc_pct": 76.12,
+            "fake_caught_pct": 33.58
           },
           "Veo_3.1": {
             "n_real": 271,
             "n_fake": 200,
             "accuracy_pct": 85.77,
-            "roc_auc_pct": 93.32
+            "roc_auc_pct": 93.32,
+            "fake_caught_pct": 76.0
           },
           "Wan_2.2_14b_i2v": {
             "n_real": 271,
             "n_fake": 271,
             "accuracy_pct": 47.97,
-            "roc_auc_pct": 42.8
+            "roc_auc_pct": 42.8,
+            "fake_caught_pct": 2.95
           },
           "Wan_2.2_14b_t2v": {
             "n_real": 271,
             "n_fake": 271,
             "accuracy_pct": 63.47,
-            "roc_auc_pct": 72.7
+            "roc_auc_pct": 72.7,
+            "fake_caught_pct": 33.95
           },
           "Wan_2.6": {
             "n_real": 271,
             "n_fake": 197,
             "accuracy_pct": 80.13,
-            "roc_auc_pct": 89.92
+            "roc_auc_pct": 89.92,
+            "fake_caught_pct": 62.44
           }
         },
         "macro_avg_accuracy_pct": 67.68,
