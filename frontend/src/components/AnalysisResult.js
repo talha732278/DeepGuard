@@ -244,6 +244,28 @@ function AnalysisResult({ result, onResultChange, onError }) {
                       </span>
                     ))}
                   </div>
+                  <div className="frame-timeline-label keyframe-grid-label">Keyframes</div>
+                  <div className="keyframe-grid">
+                    {result.timeline.map((entry, i) => {
+                      const isActive = selectedFrame
+                        ? selectedFrame === entry
+                        : entry.heatmap_path === result.heatmap_path;
+                      return (
+                        <button
+                          type="button"
+                          key={i}
+                          className={`keyframe-thumb ${isActive ? 'active' : ''}`}
+                          onClick={() => entry.heatmap_path && setSelectedFrame(entry)}
+                          disabled={!entry.heatmap_path}
+                          data-tooltip={`${formatTimestamp(entry.time)}${entry.person ? ` — Person ${entry.person}` : ''} — ${timelineLabel(entry.fake_pct)} (${entry.fake_pct}% fake signal)`}
+                        >
+                          {entry.heatmap_path && (
+                            <img src={heatmapUrl(entry.heatmap_path)} alt={`Frame at ${formatTimestamp(entry.time)}`} />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
               <div className="file-metadata">

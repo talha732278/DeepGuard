@@ -1463,6 +1463,36 @@ a { color: inherit; text-decoration: none; }
 .timeline-summary-seg.mid { color: var(--amber); }
 .timeline-summary-seg.bad { color: var(--red); }
 
+.keyframe-grid-label { margin-top: 16px; }
+
+.keyframe-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 6px;
+}
+
+.keyframe-thumb {
+  position: relative;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1.5px solid var(--line-bright);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  cursor: pointer;
+  background: var(--panel2);
+  transition: border-color 0.15s, transform 0.1s;
+}
+
+.keyframe-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.keyframe-thumb:hover { border-color: var(--pink); transform: scale(1.04); }
+
+.keyframe-thumb.active {
+  border-color: var(--pink);
+  outline: 2px solid var(--pink);
+  outline-offset: 1px;
+}
+
 .file-metadata { margin: 16px 0; }
 
 .metadata-list {

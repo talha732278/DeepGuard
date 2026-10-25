@@ -188,6 +188,46 @@ test('clicking a frame in the timeline swaps the heatmap to that frame, and a re
   expect(document.querySelector('.heatmap-frame img').src).toContain('heatmap_test_frame1.jpg');
 });
 
+test('the keyframe grid stays in sync with the timeline bar in both directions', async () => {
+  analyzeVideo.mockResolvedValueOnce({
+    data: {
+      id: 5, media_type: 'video', detection_type: 'deepfake', verdict: 'DEEPFAKE', confidence: 91.2,
+      class_scores: { deepfake: 91.2, faceswap: 5.0, real: 3.8 }, heatmap_path: 'uploads/heatmap_test_frame1.jpg', explanation: 'Test explanation.',
+      timeline: [
+        { time: 0.0, fake_pct: 12.0, heatmap_path: 'uploads/heatmap_test_frame0.jpg' },
+        { time: 1.5, fake_pct: 88.0, heatmap_path: 'uploads/heatmap_test_frame1.jpg' },
+      ],
+    },
+  });
+
+  renderVideoCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('clip.mp4', 'video/mp4')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+  await screen.findByText('DEEPFAKE', { selector: '.verdict-badge' });
+
+  const thumbs = document.querySelectorAll('.keyframe-thumb');
+  expect(thumbs).toHaveLength(2);
+  // No click yet -- the default (most-suspicious) frame's thumbnail starts active.
+  expect(thumbs[1]).toHaveClass('active');
+  expect(thumbs[0]).not.toHaveClass('active');
+
+  // Clicking the OTHER frame in the timeline bar should move the active
+  // thumbnail too, not just swap the big heatmap image.
+  const segments = document.querySelectorAll('.timeline-seg');
+  fireEvent.click(segments[0]);
+  expect(document.querySelector('.heatmap-frame img').src).toContain('heatmap_test_frame0.jpg');
+  expect(thumbs[0]).toHaveClass('active');
+  expect(thumbs[1]).not.toHaveClass('active');
+
+  // And clicking a thumbnail directly should swap the big heatmap and the
+  // timeline bar's own selection, the other direction of the same sync.
+  fireEvent.click(thumbs[1]);
+  expect(document.querySelector('.heatmap-frame img').src).toContain('heatmap_test_frame1.jpg');
+  expect(segments[1]).toHaveClass('selected');
+  expect(segments[0]).not.toHaveClass('selected');
+});
+
 test('a video scan renders real codec/FPS/resolution and creation-date technical metadata', async () => {
   analyzeVideo.mockResolvedValueOnce({
     data: {
