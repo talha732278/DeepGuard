@@ -2,7 +2,7 @@ import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { toPng } from 'html-to-image';
 import { toCanvas } from 'qrcode';
 import ImageCheck from './ImageCheck';
-import { analyzeImage, checkDuplicate, getMyUploads, getMyStats, downloadReport, confirmVerdict } from '../../api';
+import { analyzeImage, checkDuplicate, getMyUploads, getMyStats, downloadReport, confirmVerdict, factCheck } from '../../api';
 import { renderWithProviders, emptyStats, makeFile } from '../../test-utils/renderWithProviders';
 
 jest.mock('../../api', () => ({
@@ -14,6 +14,7 @@ jest.mock('../../api', () => ({
   downloadReport: jest.fn(),
   confirmVerdict: jest.fn(),
   changePassword: jest.fn(),
+  factCheck: jest.fn(),
   getErrorMessage: (err, fallback) => err?.response?.data?.detail || fallback,
 }));
 
@@ -352,4 +353,29 @@ test('selecting a new file clears a pending duplicate prompt from a previous sel
   fireEvent.change(input, { target: { files: [makeFile('other.jpg', 'image/jpeg')] } });
 
   await waitFor(() => expect(screen.queryByText(/already analyzed this exact file/i)).not.toBeInTheDocument());
+});
+
+test('a result can be fact-checked, and the verdict renders inline', async () => {
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 1, media_type: 'image', detection_type: 'ai_generated', verdict: 'FAKE', confidence: 97.5,
+      class_scores: { fake: 97.5, real: 2.5 }, heatmap_path: 'uploads/heatmap_test.jpg', explanation: 'Test explanation.',
+    },
+  });
+  factCheck.mockResolvedValueOnce({
+    data: { verdict: 'SUPPORTED', explanation: 'Confirmed by multiple sources.', sources: [] },
+  });
+
+  renderImageCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+  await screen.findByText('FAKE', { selector: '.verdict-badge' });
+
+  const claimBox = screen.getByPlaceholderText(/claim about this/i);
+  fireEvent.change(claimBox, { target: { value: 'this is AI-generated' } });
+  fireEvent.click(screen.getByRole('button', { name: /check claim/i }));
+
+  expect(await screen.findByText('SUPPORTED')).toBeInTheDocument();
+  expect(factCheck).toHaveBeenCalledWith('this is AI-generated', 1, undefined);
 });

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AlertTriangle, Award, FileDown, HelpCircle } from 'lucide-react';
 import { useDashboard } from '../context/DashboardContext';
-import { getErrorMessage } from '../api';
+import { getErrorMessage, factCheck } from '../api';
 import {
   badgeClass, detectionLabel, heatmapUrl, sigKind, sigLabel, formatFileSize,
   verdictOptionsFor, timelineBucket, timelineLabel, formatTimestamp,
@@ -10,6 +10,7 @@ import {
 } from '../utils/dashboardHelpers';
 import VerificationCertificate from './VerificationCertificate';
 import { downloadCertificateImage } from '../utils/downloadCertificate';
+import FactCheckResult from './FactCheckResult';
 
 // Shared "here's what we found" block — the verdict banner, confirm-verdict
 // prompt, PDF download, evidence hash, signal readout, and the expandable
@@ -20,9 +21,16 @@ function AnalysisResult({ result, onResultChange, onError }) {
   const [selectedFrame, setSelectedFrame] = useState(null);
   const [generatingCertificate, setGeneratingCertificate] = useState(false);
   const certificateRef = useRef(null);
+  const [claimText, setClaimText] = useState('');
+  const [factCheckResult, setFactCheckResult] = useState(null);
+  const [factCheckSubmitting, setFactCheckSubmitting] = useState(false);
+  const [factCheckError, setFactCheckError] = useState('');
 
   useEffect(() => {
     setSelectedFrame(null);
+    setClaimText('');
+    setFactCheckResult(null);
+    setFactCheckError('');
   }, [result?.id]);
 
   if (!result) return null;
@@ -43,6 +51,19 @@ function AnalysisResult({ result, onResultChange, onError }) {
       await handleDownloadReport(result.id);
     } catch (err) {
       onError(getErrorMessage(err, 'Could not download the report. Please try again.'));
+    }
+  };
+
+  const onFactCheck = async () => {
+    setFactCheckError('');
+    setFactCheckSubmitting(true);
+    try {
+      const res = await factCheck(claimText, result.id, undefined);
+      setFactCheckResult(res.data);
+    } catch (err) {
+      setFactCheckError(getErrorMessage(err, 'Could not check this claim. Please try again.'));
+    } finally {
+      setFactCheckSubmitting(false);
     }
   };
 
@@ -411,6 +432,24 @@ function AnalysisResult({ result, onResultChange, onError }) {
                   </div>
                 </div>
               )}
+              <div className="fact-check-section">
+                <h3>Fact-check a claim about this {result.media_type}</h3>
+                <textarea
+                  className="fact-check-claim-input"
+                  placeholder="e.g. 'this video shows yesterday's flooding in Karachi' — claim about this upload"
+                  value={claimText}
+                  onChange={(e) => setClaimText(e.target.value)}
+                />
+                <button
+                  className="btn analyze-btn"
+                  onClick={onFactCheck}
+                  disabled={!claimText.trim() || factCheckSubmitting}
+                >
+                  {factCheckSubmitting ? 'Checking…' : 'Check Claim'}
+                </button>
+                {factCheckError && <p className="error-text">{factCheckError}</p>}
+                <FactCheckResult result={factCheckResult} />
+              </div>
             </div>
           )}
         </div>
