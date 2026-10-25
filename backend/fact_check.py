@@ -3,9 +3,12 @@ Claude Haiku 4.5 to weigh it against the claim. See
 docs/superpowers/specs/2026-10-25-fact-checking-assistant-design.md for
 the full design and the cost model that drove these choices."""
 import base64
+import io
 import json
 import os
 from urllib import request as urllib_request, error as urllib_error, parse as urllib_parse
+
+from PIL import Image
 
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 BRAVE_API_KEY = os.getenv("BRAVE_API_KEY")
@@ -32,7 +35,12 @@ def search_brave(claim: str) -> list[dict]:
     try:
         with urllib_request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read())
-    except (urllib_error.URLError, json.JSONDecodeError) as e:
+    except (OSError, json.JSONDecodeError) as e:
+        # urllib.error.URLError is itself an OSError subclass, so this is a
+        # strict widening: it additionally catches TimeoutError /
+        # ConnectionResetError / etc. raised during resp.read(), which
+        # otherwise escaped uncaught and produced a 500 instead of the
+        # documented degrade-to-UNCERTAIN.
         print(f"WARNING: Brave Search request failed: {e}")
         return []
     results = (data.get("web") or {}).get("results") or []
@@ -97,15 +105,26 @@ def ask_claude(claim: str, sources: list[dict], image_path: str | None = None) -
             "report_fact_check with your verdict."
         ),
     }]
-    if image_path:
-        with open(image_path, "rb") as f:
-            image_b64 = base64.standard_b64encode(f.read()).decode("utf-8")
-        content.insert(0, {
-            "type": "image",
-            "source": {"type": "base64", "media_type": "image/jpeg", "data": image_b64},
-        })
-
     try:
+        if image_path:
+            # Normalize through PIL so the declared media_type always matches
+            # the actual bytes regardless of source format (PNG/WEBP/etc are
+            # first-class image formats elsewhere in this app) — the API
+            # validates the declared type against the real bytes. Loading
+            # happens inside this try so a missing/corrupt file degrades to
+            # the UNCLEAR fallback below instead of raising uncaught.
+            with Image.open(image_path) as img:
+                img = img.convert("RGB")
+                if max(img.size) > 1568:  # Anthropic's recommended max dimension for vision
+                    img.thumbnail((1568, 1568))
+                buf = io.BytesIO()
+                img.save(buf, format="JPEG", quality=85)
+                image_b64 = base64.standard_b64encode(buf.getvalue()).decode("utf-8")
+            content.insert(0, {
+                "type": "image",
+                "source": {"type": "base64", "media_type": "image/jpeg", "data": image_b64},
+            })
+
         client = _get_anthropic_client()
         response = client.messages.create(
             model=CLAUDE_MODEL,

@@ -1738,13 +1738,33 @@ def fact_check_endpoint(
 
     media_path = None
     saved_media_path = None  # only set (and persisted) for a fresh standalone upload
+    temp_frame_path = None  # only set for a video upload_id reuse; cleaned up after use below
     if upload_id is not None:
         upload = db.query(models.Upload).filter(
             models.Upload.id == upload_id, models.Upload.user_id == current_user.id,
         ).first()
         if not upload:
             raise HTTPException(status_code=404, detail="Upload not found")
-        media_path = upload.file_path
+        if upload.media_type == "video":
+            # upload.file_path is the user's persisted original video — unlike
+            # the fresh-upload branch below, it must NOT be touched or deleted
+            # here (other features, e.g. re-viewing that upload, still need it).
+            # Extract a throwaway frame into a separate temp file instead.
+            try:
+                frames = extract_frames_from_video(upload.file_path, max_frames=10)
+            except Exception:
+                frames = []
+            if frames:
+                mid_frame = frames[len(frames) // 2][0]
+                temp_frame_path = os.path.join(UPLOAD_DIR, f"factcheck_frame_upload{upload.id}.jpg")
+                mid_frame.convert("RGB").save(temp_frame_path, quality=90)
+                media_path = temp_frame_path
+            else:
+                media_path = None  # degrade gracefully rather than 500
+        elif upload.media_type == "audio":
+            media_path = None  # no visual media to send; claim-only text path still works
+        else:
+            media_path = upload.file_path
     elif file is not None:
         file_path = os.path.join(UPLOAD_DIR, file.filename)
         with open(file_path, "wb") as buffer:
@@ -1771,6 +1791,12 @@ def fact_check_endpoint(
         saved_media_path = media_path
 
     result = fact_check.run_fact_check(claim, image_path=media_path)
+
+    if temp_frame_path:
+        try:
+            os.remove(temp_frame_path)
+        except Exception:
+            pass  # best-effort cleanup; never mask the real response over this
 
     record = models.FactCheck(
         user_id=current_user.id, upload_id=upload_id, claim=claim,

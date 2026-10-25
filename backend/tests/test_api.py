@@ -2296,7 +2296,7 @@ def test_fact_check_model_round_trips_via_db(db_session=None):
         assert fc.sources[0]["title"] == "Sky color"
         assert fc.created_at is not None
     finally:
-        db.query(models.FactCheck).delete()
+        db.query(models.FactCheck).filter(models.FactCheck.id == fc.id).delete()
         db.query(models.User).filter(models.User.email == "facttest@example.com").delete()
         db.commit()
         db.close()
@@ -2344,6 +2344,24 @@ def test_search_brave_returns_empty_list_on_request_failure(monkeypatch):
         raise urllib_error.URLError("boom")
 
     monkeypatch.setattr(fact_check.urllib_request, "urlopen", _raise)
+    assert fact_check.search_brave("anything") == []
+
+
+def test_search_brave_returns_empty_list_on_read_phase_timeout(monkeypatch):
+    """A TimeoutError/ConnectionResetError raised during resp.read() (not
+    urlopen itself) is not wrapped in URLError and must still degrade to
+    [] rather than escaping as an uncaught 500."""
+    monkeypatch.setattr(fact_check, "BRAVE_API_KEY", "fake-key-for-test")
+
+    class _TimingOutResponse:
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            raise TimeoutError("timed out reading response")
+
+    monkeypatch.setattr(fact_check.urllib_request, "urlopen", lambda req, timeout=10: _TimingOutResponse())
     assert fact_check.search_brave("anything") == []
 
 
@@ -2422,6 +2440,50 @@ class _FakeTextBlock:
     def __init__(self, text):
         self.type = "text"
         self.text = text
+
+
+def test_ask_claude_falls_back_to_unclear_when_image_path_is_missing(monkeypatch):
+    """A missing/corrupt file at image_path must degrade to the documented
+    UNCLEAR fallback instead of raising uncaught — the image load now
+    happens inside the same try/except as the API call."""
+    monkeypatch.setattr(fact_check, "ANTHROPIC_API_KEY", "fake-key-for-test")
+    fake_client = _FakeAnthropicClient({
+        "verdict": "SUPPORTED", "explanation": "should never get here", "cited_source_indices": [],
+    })
+    monkeypatch.setattr(fact_check, "_get_anthropic_client", lambda: fake_client)
+
+    result = fact_check.ask_claude(
+        "claim", [{"title": "t", "url": "u", "snippet": "s"}],
+        image_path="/nonexistent/path/does_not_exist.jpg",
+    )
+    assert result["verdict"] == "UNCLEAR"
+    assert fake_client.messages.last_kwargs is None  # never even reached the API call
+
+
+def test_ask_claude_processes_a_png_image_without_erroring(monkeypatch, tmp_path):
+    """PNG is a first-class image format elsewhere in this app
+    (IMAGE_EXTENSIONS in main.py); ask_claude must normalize it through PIL
+    rather than hardcoding image/jpeg against non-JPEG bytes."""
+    from PIL import Image as PILImage
+
+    png_path = tmp_path / "claim_photo.png"
+    PILImage.new("RGB", (40, 30), color=(10, 200, 50)).save(png_path, format="PNG")
+
+    monkeypatch.setattr(fact_check, "ANTHROPIC_API_KEY", "fake-key-for-test")
+    fake_client = _FakeAnthropicClient({
+        "verdict": "SUPPORTED", "explanation": "looks fine", "cited_source_indices": [],
+    })
+    monkeypatch.setattr(fact_check, "_get_anthropic_client", lambda: fake_client)
+
+    result = fact_check.ask_claude(
+        "claim", [{"title": "t", "url": "u", "snippet": "s"}], image_path=str(png_path),
+    )
+    assert result["verdict"] == "SUPPORTED"
+    assert fake_client.messages.last_kwargs is not None  # the API call was actually reached
+    sent_content = fake_client.messages.last_kwargs["messages"][0]["content"]
+    image_blocks = [b for b in sent_content if b.get("type") == "image"]
+    assert len(image_blocks) == 1
+    assert image_blocks[0]["source"]["media_type"] == "image/jpeg"  # normalized, regardless of PNG input
 
 
 def test_ask_claude_falls_back_to_unclear_when_response_has_no_tool_use_block(monkeypatch):
@@ -2521,6 +2583,69 @@ def test_fact_check_embedded_reuses_an_existing_uploads_file(monkeypatch):
     assert resp.status_code == 200, resp.text
     assert resp.json()["upload_id"] == upload_id
     assert captured["image_path"] is not None  # reused the existing file, no new upload needed
+
+
+@pytest.mark.skipif(not os.path.exists(AI_GENERATED_VIDEO), reason="sample video not present on this machine")
+def test_fact_check_embedded_reuses_an_existing_video_uploads_extracted_frame(monkeypatch):
+    """Reusing a VIDEO upload's id must extract a frame for Claude rather
+    than handing the raw video file to the image-only vision API — and
+    must leave the user's persisted original upload untouched (unlike the
+    fresh-video-upload sub-path, this file is still needed by other
+    features, e.g. re-viewing/re-downloading that upload)."""
+    _, headers = _signup_and_login("factvidreuse")
+    with open(AI_GENERATED_VIDEO, "rb") as f:
+        upload_resp = client.post(
+            "/analyze/video", headers=headers,
+            files={"file": ("fact_check_video_src.mp4", f, "video/mp4")},
+            data={"detection_type": "ai_generated"},
+        )
+    assert upload_resp.status_code == 200, upload_resp.text
+    upload_id = upload_resp.json()["id"]
+    original_path = os.path.join(main.UPLOAD_DIR, "fact_check_video_src.mp4")
+    assert os.path.exists(original_path)
+
+    captured = {}
+    def _fake_run(claim, image_path=None):
+        captured["image_path"] = image_path
+        captured["existed_during_call"] = image_path is not None and os.path.exists(image_path)
+        return {"verdict": "UNCLEAR", "explanation": "e", "sources": []}
+    monkeypatch.setattr(main.fact_check, "run_fact_check", _fake_run)
+
+    resp = client.post("/fact-check", headers=headers,
+                        data={"claim": "this video is AI-generated", "upload_id": str(upload_id)})
+
+    assert resp.status_code == 200, resp.text
+    assert captured["image_path"] is not None
+    assert captured["existed_during_call"]
+    assert captured["image_path"] != original_path  # a derived frame, not the raw video
+    assert os.path.exists(original_path)  # the original persisted upload is untouched
+    assert not os.path.exists(captured["image_path"])  # temp frame cleaned up after use
+
+
+@needs_audio_model
+def test_fact_check_embedded_with_audio_upload_sends_no_image(tmp_path, monkeypatch):
+    """Reusing an AUDIO upload's id has no visual media to send — the
+    claim-only text path must still run (image_path=None), not attempt to
+    read/encode the raw audio bytes as an image."""
+    fixture = _make_sine_wav(tmp_path / "tone.wav")
+    _, headers = _signup_and_login("factaudioreuse")
+    with open(fixture, "rb") as f:
+        upload_resp = client.post("/analyze/audio", headers=headers,
+                                   files={"file": ("tone.wav", f, "audio/wav")})
+    assert upload_resp.status_code == 200, upload_resp.text
+    upload_id = upload_resp.json()["id"]
+
+    captured = {}
+    def _fake_run(claim, image_path=None):
+        captured["image_path"] = image_path
+        return {"verdict": "UNCLEAR", "explanation": "e", "sources": []}
+    monkeypatch.setattr(main.fact_check, "run_fact_check", _fake_run)
+
+    resp = client.post("/fact-check", headers=headers,
+                        data={"claim": "this audio is a deepfake", "upload_id": str(upload_id)})
+
+    assert resp.status_code == 200, resp.text
+    assert captured["image_path"] is None
 
 
 def test_fact_check_rejects_another_users_upload_id(monkeypatch):
