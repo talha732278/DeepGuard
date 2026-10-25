@@ -53,6 +53,17 @@ export const analyzeAudio = (file) => {
   return axios.post(`${API_URL}/analyze/audio`, formData, authHeader());
 };
 
+export const factCheck = (claim, uploadId, file) => {
+  const formData = new FormData();
+  formData.append('claim', claim);
+  if (uploadId != null) formData.append('upload_id', uploadId);
+  if (file) formData.append('file', file);
+  return axios.post(`${API_URL}/fact-check`, formData, authHeader());
+};
+
+export const getRecentFactChecks = () =>
+  axios.get(`${API_URL}/fact-checks/recent`, authHeader());
+
 // Pull FastAPI's error detail out of a failed request, falling back to a
 // generic message — used so real backend errors (invalid file, wrong
 // category, etc.) reach the user instead of a silent/generic failure.

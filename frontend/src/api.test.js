@@ -1,4 +1,7 @@
-import { getErrorMessage } from './api';
+import axios from 'axios';
+import { getErrorMessage, factCheck, getRecentFactChecks, API_URL } from './api';
+
+jest.mock('axios');
 
 describe('getErrorMessage', () => {
   test('extracts the backend detail message from an axios error response', () => {
@@ -33,5 +36,36 @@ describe('getErrorMessage', () => {
   test('falls back to the default message when detail is a list with no usable msg fields', () => {
     const err = { response: { data: { detail: [{}] } } };
     expect(getErrorMessage(err, 'Invalid email or password')).toBe('Invalid email or password');
+  });
+});
+
+describe('factCheck', () => {
+  it('posts a multipart form with the claim and optional upload_id/file', async () => {
+    axios.post.mockResolvedValueOnce({ data: { id: 1, verdict: 'SUPPORTED' } });
+    localStorage.setItem('token', 'test-token');
+
+    const result = await factCheck('the sky is blue', 42, null);
+
+    expect(axios.post).toHaveBeenCalledWith(
+      `${API_URL}/fact-check`,
+      expect.any(FormData),
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer test-token' }) }),
+    );
+    expect(result.data.verdict).toBe('SUPPORTED');
+  });
+});
+
+describe('getRecentFactChecks', () => {
+  it("gets the current user's standalone fact-check history", async () => {
+    axios.get.mockResolvedValueOnce({ data: [{ id: 1, claim: 'x', verdict: 'SUPPORTED' }] });
+    localStorage.setItem('token', 'test-token');
+
+    const result = await getRecentFactChecks();
+
+    expect(axios.get).toHaveBeenCalledWith(
+      `${API_URL}/fact-checks/recent`,
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer test-token' }) }),
+    );
+    expect(result.data).toHaveLength(1);
   });
 });
