@@ -21,7 +21,7 @@ export const emptyStats = {
   images_checked: 0,
   videos_checked: 0,
   video_checks_by_type: { deepfake: 0, ai_generated: 0 },
-  verdict_breakdown: { image: {}, deepfake_faceswap: {}, ai_generated_video: {} },
+  verdict_breakdown: { image: {}, deepfake_faceswap: {}, ai_generated_video: {}, fact_check: {} },
   uploads_with_exif: 0,
   uploads_with_c2pa: 0,
   self_confirmed_count: 0,
@@ -30,6 +30,9 @@ export const emptyStats = {
   most_common_format: null,
   scans_over_time: [],
   duplicate_files: [],
+  fact_checks_today: 0,
+  fact_checks_daily_limit: 10,
+  fact_checks_total: 0,
 };
 
 export function makeFile(name, type) {

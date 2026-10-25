@@ -97,3 +97,30 @@ test('omits the breakdown/duplicate sections for a brand-new user with no scans'
   expect(screen.getAllByText('0').length).toBeGreaterThan(0);
   expect(screen.getByText('—')).toBeInTheDocument();
 });
+
+test('shows the daily fact-check usage counter', async () => {
+  getMyStats.mockResolvedValue({ data: { ...emptyStats, fact_checks_today: 3, fact_checks_daily_limit: 10 } });
+  renderWithProviders(<Overview />);
+  expect(await screen.findByText('3/10')).toBeInTheDocument();
+  expect(screen.getByText(/fact-checks today/i)).toBeInTheDocument();
+});
+
+test('shows the Fact Checks row only when at least one exists', async () => {
+  getMyStats.mockResolvedValue({ data: { ...emptyStats, fact_checks_total: 0 } });
+  renderWithProviders(<Overview />);
+  await screen.findByText(/fact-checks today/i);  // wait for stats to finish loading
+  expect(screen.queryByText('Fact Checks')).not.toBeInTheDocument();
+});
+
+test('renders fact-check verdict badges when checks exist', async () => {
+  getMyStats.mockResolvedValue({
+    data: {
+      ...emptyStats, total_scans: 1, fact_checks_total: 2,
+      verdict_breakdown: { ...emptyStats.verdict_breakdown, fact_check: { SUPPORTED: 1, UNCLEAR: 1 } },
+    },
+  });
+  renderWithProviders(<Overview />);
+  expect(await screen.findByText('Fact Checks')).toBeInTheDocument();
+  expect(screen.getByText('SUPPORTED 1')).toBeInTheDocument();
+  expect(screen.getByText('UNCLEAR 1')).toBeInTheDocument();
+});
