@@ -131,3 +131,6 @@ class UserStatsOut(BaseModel):
     most_common_format: Optional[str] = None
     scans_over_time: List[DailyActivity]
     duplicate_files: List[DuplicateFile]
+    fact_checks_total: int
+    fact_checks_today: int
+    fact_checks_daily_limit: int

@@ -719,7 +719,7 @@ def verdict_options_for(media_type, detection_type):
         return ["REAL", "DEEPFAKE", "FACESWAP"]
     return ["REAL", "AI-GENERATED"]
 
-def compute_user_stats(user, uploads):
+def compute_user_stats(user, uploads, fact_checks):
     """Aggregates a user's own real upload history into dashboard stats —
     pure aggregation over columns already stored (no new inference, no new
     DB columns), so it's Tier A: everything here is computed in Python
@@ -757,6 +757,9 @@ def compute_user_stats(user, uploads):
         activity[day] = activity.get(day, 0) + 1
     scans_over_time = [{"date": d, "count": c} for d, c in sorted(activity.items())]
 
+    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    fact_check_today_count = sum(1 for f in fact_checks if f.created_at >= today_start)
+
     return {
         "email": user.email,
         "username": user.username,
@@ -772,6 +775,7 @@ def compute_user_stats(user, uploads):
             "image": verdict_counts(images),
             "deepfake_faceswap": verdict_counts(deepfake_videos),
             "ai_generated_video": verdict_counts(ai_gen_videos),
+            "fact_check": verdict_counts(fact_checks),
         },
         "uploads_with_exif": sum(1 for u in uploads if u.file_metadata),
         "uploads_with_c2pa": sum(1 for u in uploads if u.provenance),
@@ -781,6 +785,9 @@ def compute_user_stats(user, uploads):
         "most_common_format": max(formats, key=formats.get) if formats else None,
         "scans_over_time": scans_over_time,
         "duplicate_files": duplicate_files,
+        "fact_checks_total": len(fact_checks),
+        "fact_checks_today": fact_check_today_count,
+        "fact_checks_daily_limit": FACT_CHECK_DAILY_LIMIT,
     }
 
 # --- Grad-CAM + explanation ---
@@ -1974,7 +1981,8 @@ def get_my_uploads(db: Session = Depends(get_db), current_user: models.User = De
 @app.get("/me/stats", response_model=schemas.UserStatsOut)
 def get_my_stats(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
     uploads = db.query(models.Upload).filter(models.Upload.user_id == current_user.id).all()
-    return compute_user_stats(current_user, uploads)
+    fact_checks = db.query(models.FactCheck).filter(models.FactCheck.user_id == current_user.id).all()
+    return compute_user_stats(current_user, uploads, fact_checks)
 
 @app.get("/my-uploads/{upload_id}/report")
 def download_report(upload_id: int, db: Session = Depends(get_db),

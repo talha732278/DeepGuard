@@ -10,7 +10,7 @@ import math
 import os
 import shutil
 import subprocess
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import numpy as np
@@ -1235,7 +1235,7 @@ def test_compute_user_stats_totals_and_media_split():
         _fake_upload(media_type="video", detection_type="deepfake", verdict="DEEPFAKE"),
         _fake_upload(media_type="video", detection_type="ai_generated", verdict="AI-GENERATED"),
     ]
-    stats = compute_user_stats(_fake_user(), uploads)
+    stats = compute_user_stats(_fake_user(), uploads, [])
     assert stats["total_scans"] == 4
     assert stats["images_checked"] == 2
     assert stats["videos_checked"] == 2
@@ -1253,7 +1253,7 @@ def test_compute_user_stats_verdict_breakdown_split_by_category():
         _fake_upload(media_type="video", detection_type="deepfake", verdict="FACESWAP"),
         _fake_upload(media_type="video", detection_type="ai_generated", verdict="REAL"),
     ]
-    stats = compute_user_stats(_fake_user(), uploads)
+    stats = compute_user_stats(_fake_user(), uploads, [])
     assert stats["verdict_breakdown"]["image"] == {"REAL": 2, "FAKE": 1}
     assert stats["verdict_breakdown"]["deepfake_faceswap"] == {"FACESWAP": 1}
     assert stats["verdict_breakdown"]["ai_generated_video"] == {"REAL": 1}
@@ -1265,7 +1265,7 @@ def test_compute_user_stats_trust_signals_and_average_confidence():
         _fake_upload(confidence=90.0, file_metadata=None, provenance={"present": True}, review_status="confirmed"),
         _fake_upload(confidence=70.0, file_metadata=None, provenance=None, review_status="auto_approved"),
     ]
-    stats = compute_user_stats(_fake_user(), uploads)
+    stats = compute_user_stats(_fake_user(), uploads, [])
     assert stats["uploads_with_exif"] == 1
     assert stats["uploads_with_c2pa"] == 1
     assert stats["self_confirmed_count"] == 1
@@ -1278,7 +1278,7 @@ def test_compute_user_stats_format_breakdown_and_most_common():
         _fake_upload(file_path="uploads/b.jpg"),
         _fake_upload(file_path="uploads/c.mp4"),
     ]
-    stats = compute_user_stats(_fake_user(), uploads)
+    stats = compute_user_stats(_fake_user(), uploads, [])
     assert stats["format_breakdown"] == {"jpg": 2, "mp4": 1}
     assert stats["most_common_format"] == "jpg"
 
@@ -1289,7 +1289,7 @@ def test_compute_user_stats_flags_duplicate_files_by_hash():
         _fake_upload(file_hash="same-hash"),
         _fake_upload(file_hash="different-hash"),
     ]
-    stats = compute_user_stats(_fake_user(), uploads)
+    stats = compute_user_stats(_fake_user(), uploads, [])
     assert stats["duplicate_files"] == [{"file_hash": "same-hash", "count": 2}]
 
 
@@ -1299,7 +1299,7 @@ def test_compute_user_stats_scans_over_time_grouped_by_day():
         _fake_upload(uploaded_at=datetime(2026, 9, 1, 20, 0)),
         _fake_upload(uploaded_at=datetime(2026, 9, 2, 9, 0)),
     ]
-    stats = compute_user_stats(_fake_user(), uploads)
+    stats = compute_user_stats(_fake_user(), uploads, [])
     assert stats["scans_over_time"] == [
         {"date": "2026-09-01", "count": 2},
         {"date": "2026-09-02", "count": 1},
@@ -1309,12 +1309,52 @@ def test_compute_user_stats_scans_over_time_grouped_by_day():
 def test_compute_user_stats_handles_empty_history():
     """A brand-new user with zero uploads shouldn't crash the endpoint —
     no divide-by-zero on the average, no exceptions on empty groupings."""
-    stats = compute_user_stats(_fake_user(), [])
+    stats = compute_user_stats(_fake_user(), [], [])
     assert stats["total_scans"] == 0
     assert stats["average_confidence"] is None
     assert stats["most_common_format"] is None
     assert stats["duplicate_files"] == []
     assert stats["scans_over_time"] == []
+
+
+def test_compute_user_stats_includes_fact_check_breakdown():
+    user = type("U", (), {"email": "e", "username": "u", "created_at": datetime.utcnow()})()
+    today = datetime.utcnow()
+    yesterday = today - timedelta(days=1)
+    fact_checks = [
+        type("F", (), {"verdict": "SUPPORTED", "created_at": today})(),
+        type("F", (), {"verdict": "SUPPORTED", "created_at": today})(),
+        type("F", (), {"verdict": "CONTRADICTED", "created_at": yesterday})(),
+    ]
+    stats = main.compute_user_stats(user, [], fact_checks)
+
+    assert stats["verdict_breakdown"]["fact_check"] == {"SUPPORTED": 2, "CONTRADICTED": 1}
+    assert stats["fact_checks_total"] == 3
+    assert stats["fact_checks_today"] == 2  # only today's rows
+    assert stats["fact_checks_daily_limit"] == main.FACT_CHECK_DAILY_LIMIT
+
+
+def test_compute_user_stats_handles_zero_fact_checks():
+    user = type("U", (), {"email": "e", "username": "u", "created_at": datetime.utcnow()})()
+    stats = main.compute_user_stats(user, [], [])
+    assert stats["verdict_breakdown"]["fact_check"] == {}
+    assert stats["fact_checks_total"] == 0
+    assert stats["fact_checks_today"] == 0
+
+
+def test_get_my_stats_includes_fact_check_fields(monkeypatch):
+    _, headers = _signup_and_login("factstats")
+    monkeypatch.setattr(main.fact_check, "run_fact_check", lambda claim, image_path=None: {
+        "verdict": "SUPPORTED", "explanation": "e", "sources": [],
+    })
+    client.post("/fact-check", headers=headers, data={"claim": "x"})
+
+    resp = client.get("/me/stats", headers=headers)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["fact_checks_total"] == 1
+    assert data["fact_checks_today"] == 1
+    assert data["verdict_breakdown"]["fact_check"]["SUPPORTED"] == 1
 
 
 def test_my_stats_requires_auth():
