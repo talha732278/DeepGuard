@@ -572,6 +572,77 @@ people in one continuous shot — where it already works correctly (Celeb-DF++
 side-by-side tests, 9–10/10 frames tracked per person). Revisit only if
 compilation-style uploads turn out to be a meaningful share of real traffic.
 
+## Fact-checking assistant (2026-10-25)
+
+A fifth feature family, and the first in this project with no trained model
+of its own: a user types a claim (optionally attached to an image/video,
+either a fresh upload or one already run through the deepfake/AI-generation
+checks above) and gets back **SUPPORTED** / **CONTRADICTED** / **UNCLEAR**,
+a short explanation, and the sources used — via one Brave Search call feeding
+up to 5 snippets into Claude Haiku 4.5 (plus the image, or one representative
+video frame, when media is attached, so the verdict reasons about what's
+actually depicted and not just the claim text). Two entry points share the
+same backend call and the same `fact_checks` table: a standalone
+`/dashboard/factcheck` page, and a collapsible section embedded directly in
+`AnalysisResult.js` for an already-analyzed upload. A zero-results search
+short-circuits to `UNCERTAIN` ("no relevant sources found") without ever
+calling Claude — the same quality-gate-before-inference pattern used
+everywhere else in this app (the blur/blank/no-face gates above, the audio
+RMS-silence gate), just applied to a search result instead of a pixel
+statistic.
+
+**Design decision: no agentic re-search loop.** Claude gets exactly one Brave
+Search call's worth of results per check, never decides on its own to search
+again, and never asks a follow-up question. If a result comes back thin, the
+user re-runs the check themselves (optionally rephrasing the claim) rather
+than the backend absorbing an open-ended, unbounded number of extra Brave +
+Claude calls per check. This was a deliberate cost/simplicity trade-off, not
+an oversight — see the cost model below.
+
+**Cost model (measured, not assumed):** Claude Haiku 4.5 is $1.00 / $5.00 per
+1M input/output tokens; Brave Search's paid plan is $5 per 1,000 requests
+($0.005/search, with $5 free credit covering roughly the first 1,000
+searches/month). One check (one Brave call + Claude tokens for the claim, 5
+snippets, optional image, and a short structured response) runs **~$0.01**.
+At 100 checks/day (~3,000/month) that's roughly $24/month; at 1,000
+checks/day (~30,000/month), roughly $286/month.
+
+**Daily cap:** a hard `FACT_CHECK_DAILY_LIMIT = 10` per user (UTC calendar
+day), checked before any external call is made — the request that would
+create an 11th check today is rejected with HTTP 429. This bounds worst-case
+single-account cost to ~$0.10/day regardless of traffic elsewhere, and is the
+same constant read by both the `/fact-check` endpoint's cap check and
+`compute_user_stats`, so it's never duplicated as a magic number. The
+existing "Your Profile" stats card gained a 4th verdict-badge row ("Fact
+Checks") and an "X/10 fact-checks today" tile, following the exact pattern
+already used for the Images/Deepfake/AI-Generated-Video rows.
+
+**Explicitly out of scope for this build:**
+- **No self-service confirmation/review step.** Matches this app's existing
+  product-wide decision (see "Self-service confirmation disabled for audio,
+  then for every media type" above) to never ask a user to confirm a result
+  the system itself produced.
+- **No numeric confidence score.** An LLM's self-reported confidence would be
+  fake precision sitting next to this app's actually-calibrated CNN
+  confidences (the audio/image/video thresholds above, each backed by a real
+  measured eval curve) — only the three flat verdict categories are shown.
+- **No claim auto-extraction from audio or captions.** Speech transcription
+  isn't built in this app yet, so the user always types the claim by hand.
+- **No History-page integration.** Standalone checks get their own
+  lightweight "recent checks" list on the Fact Check page itself rather than
+  joining the existing upload-shaped History table/schema.
+
+Tested with Brave/Claude both monkeypatched (test doubles, no real network
+calls or API keys needed to run the suite) covering the happy path with
+sources, the zero-results-skips-Claude-entirely path, the 11th-check daily-
+cap rejection, cross-user ownership on `upload_id`, and malformed-file
+rejection on the standalone upload path. One real bug was caught before
+ship: the standalone video path extracted its one representative frame but
+never deleted the now-unneeded original video file afterward, silently
+leaking a full video into `uploads/` on every standalone video fact-check;
+fixed by removing the source video once its frame is extracted, the same
+cleanup instinct already applied to the invalid-file path.
+
 ## Compression-robustness evaluation (2026-09-22)
 
 Real-world uploads are rarely pristine — WhatsApp, Instagram, and repeated
