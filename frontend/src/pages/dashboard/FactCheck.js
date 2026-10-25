@@ -32,7 +32,7 @@ function FactCheck() {
   };
 
   return (
-    <div className="dashboard-page">
+    <div className="card">
       <h1>Fact Check</h1>
       <textarea
         className="fact-check-claim-input"
@@ -54,7 +54,7 @@ function FactCheck() {
       >
         {submitting ? 'Checking…' : 'Check Claim'}
       </button>
-      {error && <p className="error-text">{error}</p>}
+      {error && <p className="error-message analyze-error">{error}</p>}
       <FactCheckResult result={result} />
 
       {recent.length > 0 && (

@@ -432,26 +432,26 @@ function AnalysisResult({ result, onResultChange, onError }) {
                   </div>
                 </div>
               )}
-              <div className="fact-check-section">
-                <h3>Fact-check a claim about this {result.media_type}</h3>
-                <textarea
-                  className="fact-check-claim-input"
-                  placeholder="e.g. 'this video shows yesterday's flooding in Karachi' — claim about this upload"
-                  value={claimText}
-                  onChange={(e) => setClaimText(e.target.value)}
-                />
-                <button
-                  className="btn analyze-btn"
-                  onClick={onFactCheck}
-                  disabled={!claimText.trim() || factCheckSubmitting}
-                >
-                  {factCheckSubmitting ? 'Checking…' : 'Check Claim'}
-                </button>
-                {factCheckError && <p className="error-text">{factCheckError}</p>}
-                <FactCheckResult result={factCheckResult} />
-              </div>
             </div>
           )}
+          <div className="fact-check-section">
+            <h3>Fact-check a claim about this {result.media_type}</h3>
+            <textarea
+              className="fact-check-claim-input"
+              placeholder="e.g. 'this video shows yesterday's flooding in Karachi' — claim about this upload"
+              value={claimText}
+              onChange={(e) => setClaimText(e.target.value)}
+            />
+            <button
+              className="btn analyze-btn"
+              onClick={onFactCheck}
+              disabled={!claimText.trim() || factCheckSubmitting}
+            >
+              {factCheckSubmitting ? 'Checking…' : 'Check Claim'}
+            </button>
+            {factCheckError && <p className="error-message analyze-error">{factCheckError}</p>}
+            <FactCheckResult result={factCheckResult} />
+          </div>
         </div>
       </motion.div>
     </AnimatePresence>

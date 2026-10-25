@@ -379,3 +379,23 @@ test('a result can be fact-checked, and the verdict renders inline', async () =>
   expect(await screen.findByText('SUPPORTED')).toBeInTheDocument();
   expect(factCheck).toHaveBeenCalledWith('this is AI-generated', 1, undefined);
 });
+
+test('the fact-check section renders even when the result has no explanation', async () => {
+  // explanation deliberately omitted — the fact-check section must be a
+  // sibling of the report-detail block, not nested inside it, so it still
+  // shows up when there's no explanation text to render a report-detail for.
+  analyzeImage.mockResolvedValueOnce({
+    data: {
+      id: 1, media_type: 'image', detection_type: 'ai_generated', verdict: 'FAKE', confidence: 97.5,
+      class_scores: { fake: 97.5, real: 2.5 }, heatmap_path: 'uploads/heatmap_test.jpg', explanation: null,
+    },
+  });
+
+  renderImageCheck();
+  const input = document.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [makeFile('photo.jpg', 'image/jpeg')] } });
+  fireEvent.click(screen.getByRole('button', { name: /analyze/i }));
+  await screen.findByText('FAKE', { selector: '.verdict-badge' });
+
+  expect(screen.getByPlaceholderText(/claim about this/i)).toBeInTheDocument();
+});
