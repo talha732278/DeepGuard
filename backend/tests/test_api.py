@@ -2085,6 +2085,7 @@ def test_confirm_verdict_accepts_faceswap_for_a_deepfake_check():
 # --- Per-person deepfake scoring (multi-person videos) ---
 
 import json  # noqa: E402
+from urllib import error as urllib_error  # noqa: E402
 
 import main  # noqa: E402
 from main import analyze_deepfake, analyze_people, summarize_person, track_faces  # noqa: E402
@@ -2259,3 +2260,48 @@ def test_fact_check_model_round_trips_via_db(db_session=None):
         db.query(models.User).filter(models.User.email == "facttest@example.com").delete()
         db.commit()
         db.close()
+
+
+import fact_check  # noqa: E402
+
+
+def test_search_brave_returns_empty_list_without_an_api_key(monkeypatch):
+    monkeypatch.setattr(fact_check, "BRAVE_API_KEY", None)
+    assert fact_check.search_brave("is the sky blue") == []
+
+
+def test_search_brave_parses_real_shaped_results(monkeypatch):
+    monkeypatch.setattr(fact_check, "BRAVE_API_KEY", "fake-key-for-test")
+
+    class _FakeResponse:
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return json.dumps({
+                "web": {"results": [
+                    {"title": "Sky Color Explained", "url": "https://example.com/sky",
+                     "description": "The sky appears blue due to Rayleigh scattering."},
+                    {"title": "Second result", "url": "https://example.com/2",
+                     "description": "Another snippet."},
+                ]}
+            }).encode()
+
+    monkeypatch.setattr(fact_check.urllib_request, "urlopen", lambda req, timeout=10: _FakeResponse())
+    results = fact_check.search_brave("why is the sky blue")
+    assert len(results) == 2
+    assert results[0] == {
+        "title": "Sky Color Explained", "url": "https://example.com/sky",
+        "snippet": "The sky appears blue due to Rayleigh scattering.",
+    }
+
+
+def test_search_brave_returns_empty_list_on_request_failure(monkeypatch):
+    monkeypatch.setattr(fact_check, "BRAVE_API_KEY", "fake-key-for-test")
+
+    def _raise(*a, **kw):
+        raise urllib_error.URLError("boom")
+
+    monkeypatch.setattr(fact_check.urllib_request, "urlopen", _raise)
+    assert fact_check.search_brave("anything") == []
