@@ -64,3 +64,8 @@ imageio-ffmpeg==0.6.0
 # internet on first startup, or the weight file pre-cached, unlike every
 # other checkpoint in this repo which ships via scp. See MODEL_CARD.md.
 facenet-pytorch==2.5.3
+
+# Fact-checking assistant: Claude Haiku 4.5 for claim verdicts (Brave
+# Search is a plain REST call via urllib, no SDK needed — see
+# fact_check.py).
+anthropic==0.69.0

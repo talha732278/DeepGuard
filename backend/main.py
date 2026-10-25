@@ -1460,6 +1460,10 @@ def analyze_ai_generated_video(frames, filename):
 BREVO_API_KEY = os.getenv("BREVO_API_KEY")
 BREVO_FROM_EMAIL = os.getenv("BREVO_FROM_EMAIL")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+# A single source of truth for the daily cap — read by both the
+# /fact-check endpoint's cap check and compute_user_stats, so the number
+# is never duplicated as a magic constant in two places.
+FACT_CHECK_DAILY_LIMIT = 10
 VERIFICATION_TOKEN_TTL_HOURS = 24
 
 def _hash_token(token: str) -> str:
