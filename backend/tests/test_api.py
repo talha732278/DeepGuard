@@ -2436,3 +2436,99 @@ def test_run_fact_check_filters_sources_to_only_the_cited_ones(monkeypatch):
     assert result["verdict"] == "SUPPORTED"
     assert result["explanation"] == "Confirmed by A and C."
     assert result["sources"] == [sources[0], sources[2]]
+
+
+# --- POST /fact-check and GET /fact-checks/recent ---
+
+
+def test_fact_check_requires_auth():
+    resp = client.post("/fact-check", data={"claim": "x"})
+    assert resp.status_code == 401
+
+
+def test_fact_check_standalone_with_no_media(monkeypatch):
+    _, headers = _signup_and_login("factstandalone")
+    monkeypatch.setattr(main.fact_check, "run_fact_check", lambda claim, image_path=None: {
+        "verdict": "SUPPORTED", "explanation": "Confirmed.",
+        "sources": [{"title": "T", "url": "https://u", "snippet": "s"}],
+    })
+
+    resp = client.post("/fact-check", headers=headers, data={"claim": "the sky is blue"})
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["verdict"] == "SUPPORTED"
+    assert data["upload_id"] is None
+    assert data["sources"][0]["title"] == "T"
+
+
+def test_fact_check_embedded_reuses_an_existing_uploads_file(monkeypatch):
+    _, headers = _signup_and_login("factembed")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        upload_resp = client.post("/analyze/image", headers=headers,
+                                   files={"file": ("fake_10.jpg", f, "image/jpeg")})
+    upload_id = upload_resp.json()["id"]
+
+    captured = {}
+    def _fake_run(claim, image_path=None):
+        captured["image_path"] = image_path
+        return {"verdict": "UNCLEAR", "explanation": "Mixed evidence.", "sources": []}
+    monkeypatch.setattr(main.fact_check, "run_fact_check", _fake_run)
+
+    resp = client.post("/fact-check", headers=headers,
+                        data={"claim": "this is AI-generated", "upload_id": str(upload_id)})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["upload_id"] == upload_id
+    assert captured["image_path"] is not None  # reused the existing file, no new upload needed
+
+
+def test_fact_check_rejects_another_users_upload_id(monkeypatch):
+    _, headers_a = _signup_and_login("factowner")
+    with open(SAMPLE_IMAGE, "rb") as f:
+        upload_resp = client.post("/analyze/image", headers=headers_a,
+                                   files={"file": ("fake_10.jpg", f, "image/jpeg")})
+    upload_id = upload_resp.json()["id"]
+
+    _, headers_b = _signup_and_login("factintruder")
+    resp = client.post("/fact-check", headers=headers_b,
+                        data={"claim": "x", "upload_id": str(upload_id)})
+    assert resp.status_code == 404
+
+
+def test_fact_check_enforces_the_daily_cap(monkeypatch):
+    _, headers = _signup_and_login("factcap")
+    monkeypatch.setattr(main.fact_check, "run_fact_check", lambda claim, image_path=None: {
+        "verdict": "UNCLEAR", "explanation": "e", "sources": [],
+    })
+    monkeypatch.setattr(main, "FACT_CHECK_DAILY_LIMIT", 2)
+
+    for _ in range(2):
+        resp = client.post("/fact-check", headers=headers, data={"claim": "x"})
+        assert resp.status_code == 200, resp.text
+
+    resp = client.post("/fact-check", headers=headers, data={"claim": "one too many"})
+    assert resp.status_code == 429
+
+
+def test_recent_fact_checks_lists_only_this_users_standalone_checks(monkeypatch):
+    _, headers = _signup_and_login("factrecent")
+    monkeypatch.setattr(main.fact_check, "run_fact_check", lambda claim, image_path=None: {
+        "verdict": "SUPPORTED", "explanation": "e", "sources": [],
+    })
+    # A standalone check (upload_id=None) for this user.
+    client.post("/fact-check", headers=headers, data={"claim": "standalone claim"})
+    # An embedded check (upload_id set) for this same user — must NOT appear.
+    with open(SAMPLE_IMAGE, "rb") as f:
+        upload_resp = client.post("/analyze/image", headers=headers,
+                                   files={"file": ("fake_10.jpg", f, "image/jpeg")})
+    client.post("/fact-check", headers=headers,
+                data={"claim": "embedded claim", "upload_id": str(upload_resp.json()["id"])})
+    # Another user's standalone check — must NOT appear.
+    _, other_headers = _signup_and_login("factrecentother")
+    client.post("/fact-check", headers=other_headers, data={"claim": "someone else's claim"})
+
+    resp = client.get("/fact-checks/recent", headers=headers)
+    assert resp.status_code == 200, resp.text
+    claims = [fc["claim"] for fc in resp.json()]
+    assert claims == ["standalone claim"]

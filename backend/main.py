@@ -25,6 +25,7 @@ from pytorch_grad_cam.utils.image import show_cam_on_image
 from facenet_pytorch import InceptionResnetV1
 
 import models, schemas, auth
+import fact_check
 from database import engine, get_db, Base
 from report import generate_report_pdf, _case_id_for, _upload_id_from_case_id
 
@@ -1712,6 +1713,82 @@ def check_duplicate(payload: schemas.DuplicateCheckRequest, db: Session = Depend
         existing_verdict=existing.verdict,
         existing_uploaded_at=existing.uploaded_at,
     )
+
+@app.post("/fact-check", response_model=schemas.FactCheckOut)
+def fact_check_endpoint(
+    claim: str = Form(...), upload_id: int = Form(None), file: UploadFile = File(None),
+    db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user),
+):
+    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    today_count = db.query(models.FactCheck).filter(
+        models.FactCheck.user_id == current_user.id, models.FactCheck.created_at >= today_start,
+    ).count()
+    if today_count >= FACT_CHECK_DAILY_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail=f"You've reached today's limit of {FACT_CHECK_DAILY_LIMIT} fact-checks. Try again tomorrow.",
+        )
+
+    media_path = None
+    saved_media_path = None  # only set (and persisted) for a fresh standalone upload
+    if upload_id is not None:
+        upload = db.query(models.Upload).filter(
+            models.Upload.id == upload_id, models.Upload.user_id == current_user.id,
+        ).first()
+        if not upload:
+            raise HTTPException(status_code=404, detail="Upload not found")
+        media_path = upload.file_path
+    elif file is not None:
+        file_path = os.path.join(UPLOAD_DIR, file.filename)
+        with open(file_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+        try:
+            if file.content_type and file.content_type.startswith("video"):
+                frames = extract_frames_from_video(file_path, max_frames=10)
+                if not frames:
+                    raise ValueError("no frames")
+                mid_frame = frames[len(frames) // 2][0]
+                media_path = os.path.join(UPLOAD_DIR, f"factcheck_frame_{file.filename}.jpg")
+                mid_frame.convert("RGB").save(media_path, quality=90)
+            else:
+                pil_image = Image.open(file_path)
+                pil_image.verify()
+                media_path = file_path
+        except Exception:
+            os.remove(file_path)
+            raise HTTPException(
+                status_code=400,
+                detail="This doesn't look like a valid image or video file.",
+            )
+        saved_media_path = media_path
+
+    result = fact_check.run_fact_check(claim, image_path=media_path)
+
+    record = models.FactCheck(
+        user_id=current_user.id, upload_id=upload_id, claim=claim,
+        verdict=result["verdict"], explanation=result["explanation"],
+        sources=result["sources"], media_path=saved_media_path,
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return record
+
+
+@app.get("/fact-checks/recent", response_model=list[schemas.FactCheckOut])
+def recent_fact_checks(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
+    """Feeds the standalone Fact Check page's "your recent checks" list —
+    standalone checks only (upload_id is null); a check attached to a
+    specific upload already shows up on that upload's own result/history
+    instead, so it's not duplicated here."""
+    return (
+        db.query(models.FactCheck)
+        .filter(models.FactCheck.user_id == current_user.id, models.FactCheck.upload_id.is_(None))
+        .order_by(models.FactCheck.created_at.desc())
+        .limit(10)
+        .all()
+    )
+
 
 @app.post("/analyze/image", response_model=schemas.UploadOut)
 def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(get_db),
