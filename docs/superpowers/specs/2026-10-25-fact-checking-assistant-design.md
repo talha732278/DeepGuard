@@ -87,7 +87,7 @@ New table `fact_checks`:
 - **New dependency**: `anthropic` (official Python SDK) added to `backend/requirements.txt`. Brave Search is a plain REST GET call — no SDK needed, use the same lightweight `urllib.request` pattern already used for the Brevo email integration rather than adding a new HTTP library.
 - **Structured output**: the Claude call uses `output_config.format` (JSON schema) to guarantee a parseable `{verdict, explanation, cited_source_indices}` response rather than parsing free text — avoids a whole class of "the model almost formatted it right" bugs.
 - **Model**: `claude-haiku-4-5`, no extended thinking (this is a classification/extraction-shaped task, not multi-step reasoning), low/medium effort.
-- **Daily cap**: `SELECT COUNT(*) FROM fact_checks WHERE user_id = ? AND created_at >= <start of today, UTC>` (UTC calendar day, matching this app's existing `datetime.utcnow()` convention everywhere else — no per-user timezone handling exists in this codebase). 10 checks/day allowed; the request that would create an 11th row today is rejected with HTTP 429 before any external call is made.
+- **Daily cap**: a single `FACT_CHECK_DAILY_LIMIT = 10` constant (same file, same pattern as every other tunable threshold in `main.py`, e.g. `BLUR_VARIANCE_THRESHOLD`) — read by both the `/fact-check` endpoint's cap check and `compute_user_stats` (below), so the limit is never duplicated as a magic number in two places. The endpoint counts today's `fact_checks` rows (UTC calendar day, matching this app's existing `datetime.utcnow()` convention everywhere else — no per-user timezone handling exists in this codebase) for `current_user.id`; the request that would create the 11th row today is rejected with HTTP 429 before any external call is made.
 
 ## Frontend
 
@@ -118,6 +118,23 @@ New table `fact_checks`:
 Same conventions as the rest of this codebase:
 - Backend: Brave and Claude calls monkeypatched/stubbed in `backend/tests/test_api.py` (no real network calls, no real keys required to run the suite) — a `_FakeAnthropicClient`/`_FakeBraveResponse` test-double pattern, matching the existing `_FakeAudioModel`/`_BrightnessStubModel` precedent in this file. Cases to cover: happy path with sources, zero-search-results -> UNCERTAIN with no Claude call made (assert the stub was never invoked), daily-cap rejection at the 11th check, ownership check on `upload_id` (404 for another user's upload), video path extracts and sends exactly one frame, malformed-file rejection.
 - Frontend: `factCheck` mocked at the API boundary in Jest, same pattern as every other API call in this app. Cases: standalone page submit + render, embedded section submit + render inline, recent-checks list, daily-cap error message rendering.
+- `compute_user_stats`: extend the existing unit tests (it's already standalone-tested, no DB needed) with cases for the new `fact_check` verdict-breakdown key, `fact_checks_today` counting only today's UTC rows (not older ones), and the zero-fact-checks case (empty breakdown, not a crash). `Overview.js`: new test asserting the 4th row only renders when `fact_checks_total > 0`, and that the "X/10 today" tile renders the real numbers from the stats response.
+
+## Profile Stats Card Integration
+
+The existing "Your Profile" stats card (`compute_user_stats` in `backend/main.py`, rendered by `frontend/src/pages/dashboard/Overview.js`) already shows a verdict-badge row per analysis category (Images / Deepfake-Face-Swap / AI-Generated Video, each gated on `video_checks_by_type.X > 0`, iterating `stats.verdict_breakdown.X` with `badgeClass(verdict)` for the pill color). This feature adds to the same card rather than a separate UI:
+
+- **Daily usage counter**: a new `fact_checks_today` / `fact_checks_daily_limit` pair in the `GET /me/stats` response, rendered as "X/10 fact-checks today" near the top stat tiles (alongside Total Scans / Images / Videos / Avg. Confidence).
+- **A 4th verdict-badge row**, "Fact Checks", following the exact same pattern as the three existing rows — gated on `stats.fact_checks_total > 0`, iterating `stats.verdict_breakdown.fact_check` (counts of `SUPPORTED` / `CONTRADICTED` / `UNCLEAR` / `UNCERTAIN`).
+
+**Backend changes**, grounded in the real existing code:
+- `compute_user_stats(user, uploads)` becomes `compute_user_stats(user, uploads, fact_checks)` — still a pure function over an already-fetched list (no new DB-dialect-specific SQL), matching its own docstring's stated reasoning for every existing field. Adds `verdict_breakdown["fact_check"] = verdict_counts(fact_checks)`, `fact_checks_total = len(fact_checks)`, `fact_checks_today = len([f for f in fact_checks if f.created_at.date() == datetime.utcnow().date()])`, `fact_checks_daily_limit = FACT_CHECK_DAILY_LIMIT` (the same constant the `/fact-check` endpoint's cap check uses — one source of truth, not a duplicated magic number).
+- `get_my_stats` (the `GET /me/stats` endpoint) additionally queries `db.query(models.FactCheck).filter(models.FactCheck.user_id == current_user.id).all()` and passes it through.
+- `schemas.UserStatsOut` gains the new fields.
+
+**Frontend changes**:
+- `badgeClass` (`frontend/src/utils/dashboardHelpers.js`) gains three cases: `supported` -> `'real'` (green, reusing the existing class), `contradicted` -> `'fake'` (red, reusing the existing class), `unclear` -> `'uncertain'` (amber, reusing the existing class) — no new CSS, same reuse-don't-invent pattern as every other verdict type already mapped here.
+- `Overview.js` gets the new stat tile and the 4th conditional row, copy-pasted from the existing three with `fact_check`/`Fact Checks` substituted in — no new component needed for this part.
 
 ## Open Items / Explicit Follow-ups (not blocking this build)
 
