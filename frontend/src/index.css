@@ -508,6 +508,7 @@ a { color: inherit; text-decoration: none; }
   padding: 10px;
   box-shadow: 6px 6px 0 var(--line);
   z-index: 40;
+  transform-origin: top right;
 }
 
 .user-menu-header {
@@ -976,7 +977,7 @@ a { color: inherit; text-decoration: none; }
    --invert-* fixed tokens with roles swapped from their button-hover use
    (there: light bg/dark text; here: dark bg/light text), since both
    values are theme-invariant either way. */
-.profile-activity-bar[data-tooltip]:hover::after {
+.profile-activity-bar[data-tooltip]::after {
   content: attr(data-tooltip);
   position: absolute;
   bottom: calc(100% + 8px);
@@ -991,9 +992,13 @@ a { color: inherit; text-decoration: none; }
   pointer-events: none;
   z-index: 20;
   box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+  opacity: 0;
+  transition: opacity 0.15s ease-out;
 }
 
-.profile-activity-bar[data-tooltip]:hover::before {
+.profile-activity-bar[data-tooltip]:hover::after { opacity: 1; }
+
+.profile-activity-bar[data-tooltip]::before {
   content: "";
   position: absolute;
   bottom: 100%;
@@ -1003,7 +1008,11 @@ a { color: inherit; text-decoration: none; }
   border-top-color: var(--invert-ink);
   pointer-events: none;
   z-index: 20;
+  opacity: 0;
+  transition: opacity 0.15s ease-out;
 }
+
+.profile-activity-bar[data-tooltip]:hover::before { opacity: 1; }
 
 .card {
   background: var(--panel);
