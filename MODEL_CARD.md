@@ -583,8 +583,8 @@ up to 5 snippets into Claude Haiku 4.5 (plus the image, or one representative
 video frame, when media is attached, so the verdict reasons about what's
 actually depicted and not just the claim text). Two entry points share the
 same backend call and the same `fact_checks` table: a standalone
-`/dashboard/factcheck` page, and a collapsible section embedded directly in
-`AnalysisResult.js` for an already-analyzed upload. A zero-results search
+`/dashboard/factcheck` page, and an always-visible (not collapsible) section
+embedded directly in `AnalysisResult.js` for an already-analyzed upload. A zero-results search
 short-circuits to `UNCERTAIN` ("no relevant sources found") without ever
 calling Claude — the same quality-gate-before-inference pattern used
 everywhere else in this app (the blur/blank/no-face gates above, the audio
