@@ -126,3 +126,26 @@ def ask_claude(claim: str, sources: list[dict], image_path: str | None = None) -
                 "cited_source_indices": block.input["cited_source_indices"],
             }
     return {**_UNCLEAR_FALLBACK, "explanation": "The fact-check could not be completed. Please try again."}
+
+
+def run_fact_check(claim: str, image_path: str | None = None) -> dict:
+    """Orchestrates one full fact-check: search, then (only if there's
+    something to reason about) ask Claude, then filter the source list
+    down to only what was actually cited. Mirrors the quality-gate-
+    before-inference pattern used everywhere else in this app — a dead
+    search costs nothing beyond the one Brave call, never a Claude call
+    too."""
+    sources = search_brave(claim)
+    if not sources:
+        return {
+            "verdict": "UNCERTAIN",
+            "explanation": "No relevant sources were found to check this claim against.",
+            "sources": None,
+        }
+    verdict_info = ask_claude(claim, sources, image_path)
+    cited = [sources[i] for i in verdict_info["cited_source_indices"] if 0 <= i < len(sources)]
+    return {
+        "verdict": verdict_info["verdict"],
+        "explanation": verdict_info["explanation"],
+        "sources": cited,
+    }

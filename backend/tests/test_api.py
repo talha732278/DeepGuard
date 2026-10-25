@@ -2402,3 +2402,37 @@ def test_ask_claude_falls_back_to_unclear_when_response_has_no_tool_use_block(mo
     result = fact_check.ask_claude("claim", [{"title": "t", "url": "u", "snippet": "s"}])
     assert result["verdict"] == "UNCLEAR"
     assert result["cited_source_indices"] == []
+
+
+def test_run_fact_check_is_uncertain_with_no_search_results_and_never_calls_claude(monkeypatch):
+    monkeypatch.setattr(fact_check, "search_brave", lambda claim: [])
+    calls = []
+    monkeypatch.setattr(fact_check, "ask_claude", lambda *a, **kw: calls.append(1))
+
+    result = fact_check.run_fact_check("an unfindable claim")
+
+    assert result == {
+        "verdict": "UNCERTAIN",
+        "explanation": "No relevant sources were found to check this claim against.",
+        "sources": None,
+    }
+    assert calls == []  # Claude is never called — saves the cost on a dead end.
+
+
+def test_run_fact_check_filters_sources_to_only_the_cited_ones(monkeypatch):
+    sources = [
+        {"title": "A", "url": "https://a.example", "snippet": "s1"},
+        {"title": "B", "url": "https://b.example", "snippet": "s2"},
+        {"title": "C", "url": "https://c.example", "snippet": "s3"},
+    ]
+    monkeypatch.setattr(fact_check, "search_brave", lambda claim: sources)
+    monkeypatch.setattr(fact_check, "ask_claude", lambda claim, srcs, image_path=None: {
+        "verdict": "SUPPORTED", "explanation": "Confirmed by A and C.",
+        "cited_source_indices": [0, 2],
+    })
+
+    result = fact_check.run_fact_check("some claim")
+
+    assert result["verdict"] == "SUPPORTED"
+    assert result["explanation"] == "Confirmed by A and C."
+    assert result["sources"] == [sources[0], sources[2]]
