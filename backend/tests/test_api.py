@@ -71,6 +71,24 @@ def _make_sine_wav(path, seconds=4.0, freq=220.0, sr=AUDIO_SAMPLE_RATE):
     return str(path)
 
 
+def _make_sine_m4a(path, seconds=4.0, freq=220.0, sr=AUDIO_SAMPLE_RATE):
+    """A real M4A/AAC file (not just a renamed WAV) — transcoded from a sine
+    tone via moviepy's bundled ffmpeg, the same mechanism already proven in
+    extract_video_audio_analysis. soundfile/libsndfile cannot decode M4A at
+    all (confirmed: 'M4A' is absent from sf.available_formats()), so this is
+    the only way to get a file genuinely exercising that failure mode."""
+    from moviepy import AudioFileClip
+    wav_path = str(path) + ".source.wav"
+    _make_sine_wav(wav_path, seconds=seconds, freq=freq, sr=sr)
+    clip = AudioFileClip(wav_path)
+    try:
+        clip.write_audiofile(str(path), codec="aac", logger=None)
+    finally:
+        clip.close()
+    os.remove(wav_path)
+    return str(path)
+
+
 def _make_image_with_exif(path):
     """Builds a real JPEG with real, readable EXIF (camera, capture time,
     GPS) so the metadata-extraction path can be tested against genuine
@@ -944,6 +962,26 @@ def test_analyze_audio_real_model_inference(tmp_path):
     assert meta["model_version"] is not None
     assert meta["duration_seconds"] > 0
     assert meta["file_size_bytes"] == os.path.getsize(fixture)
+
+
+@needs_audio_model
+def test_analyze_audio_accepts_m4a_files(tmp_path):
+    """M4A is advertised as an accepted format (frontend's AUDIO_EXTENSIONS,
+    and this endpoint's own 400-error message both list it) but soundfile —
+    the library extract_audio_features/assess_audio_quality decode through —
+    cannot read M4A/AAC at all, so a real M4A upload must not be rejected as
+    an invalid file."""
+    fixture = _make_sine_m4a(tmp_path / "tone.m4a")
+    _, headers = _signup_and_login("audiom4a")
+    with open(fixture, "rb") as f:
+        resp = client.post(
+            "/analyze/audio", headers=headers,
+            files={"file": ("tone.m4a", f, "audio/mp4")},
+        )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["verdict"] in ("SPOOF", "UNCERTAIN")
+    assert data["media_type"] == "audio"
 
 
 @needs_audio_model

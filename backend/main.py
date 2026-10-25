@@ -18,7 +18,7 @@ import c2pa
 import numpy as np
 import soundfile as sf
 import torchaudio
-from moviepy import VideoFileClip
+from moviepy import VideoFileClip, AudioFileClip
 from pytorch_grad_cam import GradCAM
 from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
 from pytorch_grad_cam.utils.image import show_cam_on_image
@@ -328,6 +328,31 @@ def extract_audio_features(path):
     log_mel = torch.log(mel + 1e-9)
     x = (log_mel - AUDIO_NORM_MEAN) / AUDIO_NORM_STD
     return x.unsqueeze(0)  # [1, 1, 80, 401]
+
+def ensure_soundfile_readable(path):
+    """soundfile/libsndfile can't decode every format this endpoint
+    advertises -- M4A/AAC in particular isn't in sf.available_formats() at
+    all, so a genuinely valid M4A upload fails with a misleading "not a
+    valid audio file" error. If the file isn't directly readable, transcode
+    it to WAV via moviepy's bundled ffmpeg (the same no-system-ffmpeg-needed
+    mechanism already used by extract_video_audio_analysis) and return the
+    new path; the original path is deleted and replaced. Returns the
+    original path unchanged if it was already readable. Raises if the file
+    isn't readable even after transcoding, so callers can turn that into a
+    400 exactly as before."""
+    try:
+        sf.info(path)
+        return path
+    except Exception:
+        pass
+    wav_path = path + ".converted.wav"
+    clip = AudioFileClip(path)
+    try:
+        clip.write_audiofile(wav_path, fps=AUDIO_SAMPLE_RATE, logger=None)
+    finally:
+        clip.close()
+    os.remove(path)
+    return wav_path
 
 # Audio equivalent of assess_image_quality's "too blank" check — a clip
 # with no real signal has nothing for the model to classify. Calibrated
@@ -1973,9 +1998,11 @@ def analyze_audio_endpoint(file: UploadFile = File(...), db: Session = Depends(g
         raise HTTPException(status_code=503, detail="The audio/voice-spoof detection model is not available on this server.")
 
     try:
+        file_path = ensure_soundfile_readable(file_path)
         extract_audio_features(file_path)
     except Exception:
-        os.remove(file_path)
+        if os.path.exists(file_path):
+            os.remove(file_path)
         raise HTTPException(
             status_code=400,
             detail="This doesn't look like a valid audio file. Please upload a WAV, FLAC, MP3, M4A, or OGG file.",
