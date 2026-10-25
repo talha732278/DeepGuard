@@ -18,7 +18,7 @@ import c2pa
 import numpy as np
 import soundfile as sf
 import torchaudio
-from moviepy import VideoFileClip, AudioFileClip
+from moviepy import AudioFileClip
 from pytorch_grad_cam import GradCAM
 from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
 from pytorch_grad_cam.utils.image import show_cam_on_image
@@ -334,12 +334,12 @@ def ensure_soundfile_readable(path):
     advertises -- M4A/AAC in particular isn't in sf.available_formats() at
     all, so a genuinely valid M4A upload fails with a misleading "not a
     valid audio file" error. If the file isn't directly readable, transcode
-    it to WAV via moviepy's bundled ffmpeg (the same no-system-ffmpeg-needed
-    mechanism already used by extract_video_audio_analysis) and return the
-    new path; the original path is deleted and replaced. Returns the
-    original path unchanged if it was already readable. Raises if the file
-    isn't readable even after transcoding, so callers can turn that into a
-    400 exactly as before."""
+    it to WAV via moviepy's bundled ffmpeg (no system ffmpeg binary needed,
+    confirmed absent from PATH on this machine) and return the new path;
+    the original path is deleted and replaced. Returns the original path
+    unchanged if it was already readable. Raises if the file isn't readable
+    even after transcoding, so callers can turn that into a 400 exactly as
+    before."""
     try:
         sf.info(path)
         return path
@@ -430,40 +430,6 @@ def build_audio_explanation(verdict, quality_issue=None):
     return ("The model's decision was based on this clip's mel-spectrogram "
             "(its time-frequency energy pattern) and found it consistent with "
             "natural human speech, with no strong synthetic-voice characteristics.")
-
-def extract_video_audio_analysis(video_path):
-    """Secondary signal for Video Check: extracts the video's audio track
-    (via moviepy/imageio-ffmpeg's bundled ffmpeg -- no system ffmpeg binary
-    needed, confirmed absent from PATH on this machine) and runs it through
-    the same voice-spoof model. Returns None rather than raising for any
-    failure case (no audio track, unreadable audio, model unavailable) --
-    this is an addition to the video verdict, never a reason to fail it."""
-    if audio_model is None or AUDIO_NORM_MEAN is None:
-        return None
-    tmp_wav = video_path + ".audio.wav"
-    clip = None
-    try:
-        clip = VideoFileClip(video_path)
-        if clip.audio is None:
-            # Distinct from the generic except-Exception None below: this is
-            # specifically "the file genuinely has no audio stream," worth
-            # saying so explicitly in the UI, not the same as an extraction
-            # failure (model unavailable, corrupt stream, etc.) which stays
-            # silent -- showing "no audio" there would be misleading.
-            return {"verdict": "NO_AUDIO", "confidence": None, "class_scores": None, "quality_issue": None}
-        clip.audio.write_audiofile(tmp_wav, fps=AUDIO_SAMPLE_RATE, logger=None)
-        verdict, confidence, class_scores, quality_issue = predict_audio(audio_model, tmp_wav)
-        return {
-            "verdict": verdict, "confidence": confidence, "class_scores": class_scores,
-            "quality_issue": quality_issue,
-        }
-    except Exception:
-        return None
-    finally:
-        if clip is not None:
-            clip.close()  # release the ffmpeg subprocess/file handle before removing the temp file (Windows file-lock)
-        if os.path.exists(tmp_wav):
-            os.remove(tmp_wav)
 
 # Face presence gate for the deepfake/face-swap check specifically — that
 # model was trained exclusively on FaceForensics (human face-swap videos),
@@ -1955,7 +1921,6 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
         video_metadata = {**(video_metadata or {}), **creation_metadata}
     provenance = extract_c2pa_provenance(file_path)
     review_status = compute_review_status(results["verdict"])
-    audio_analysis = extract_video_audio_analysis(file_path)
     per_person = results.get("people") is not None
     if detection_type != "deepfake":
         model_version = SYNTHETIC_MODEL_VERSION
@@ -1979,7 +1944,6 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
         heatmap_path=results["heatmap_path"], explanation=results["explanation"],
         file_hash=file_hash, timeline=results.get("timeline"), review_status=review_status,
         file_metadata=video_metadata, provenance=provenance, analysis_meta=analysis_meta,
-        audio_analysis=audio_analysis,
     )
     db.add(record)
     db.commit()

@@ -22,7 +22,7 @@ retrain (2026-10-23)" right below the table.
 | `checkpoints_video_v2_faces` | deepfake, faceswap, real | `video_frames_v2_clean_faces` (face-cropped) | Phase 2 experiment only — **not used in production** | CLEAN (experiment, not adopted — see Phase 2 notes) |
 | `checkpoints_video_synthetic/best_model.pth` | fake, real | **since 2026-10-23:** GenVidBench + AVGen-Bench + DeepAction fakes vs vript + Pexels + FF++/Celeb-DF++ real footage, per-video split (`train_synthetic_video_v2.py`) | `backend/main.py` (`synthetic_model`, center-square crop) | CLEAN, video-level. Previous checkpoint kept at `checkpoints_video_synthetic/pre_v2_retrain/` |
 | `checkpoints_video_faces/best_model.pth` | deepfake, faceswap, real | **2026-10-23:** YuNet face crops of FF++ (`video_frames_v2_clean`) + Celeb-DF++ (`video_frames_celebdfpp_faces`) | `backend/main.py` (`face_model`) — **decides the deepfake/face-swap verdict, per person**; the GRU row above is the fallback when no person is tracked | CLEAN on FF++; Celeb-DF++ val shares identities with train (see below) |
-| `checkpoints_audio/best_model.pth` | spoof, bonafide | ASVspoof2019 LA (ODC-BY licensed) | `backend/main.py` (`audio_model`) — standalone Audio Check + Video Check's secondary audio-track signal | CLEAN — speaker-disjoint, unseen-attack-type eval, see "Audio / voice-spoof detection" below |
+| `checkpoints_audio/best_model.pth` | spoof, bonafide | ASVspoof2019 LA (ODC-BY licensed) | `backend/main.py` (`audio_model`) — standalone Audio Check only (Video Check's secondary audio-track signal was removed 2026-10-26, see "Audio / voice-spoof detection" below) | CLEAN — speaker-disjoint, unseen-attack-type eval, see "Audio / voice-spoof detection" below |
 | `archive/trained_model.pth` | unknown | unknown | not referenced by any script | **unexplained — archived 2026-09-12, still not evaluated or identified** |
 
 "CLEAN" = evaluated on a held-out set provably disjoint from training data —
@@ -255,6 +255,22 @@ live as infrastructure (for any historical upload already sitting in
 for new analyses anymore, for any media type. Video Check's secondary
 audio-track signal was never part of the confirmation flow to begin with
 (no independent Upload record of its own).
+
+**Video Check's secondary audio-track signal removed 2026-10-26.**
+Everything above describing it (the UNCERTAIN-noise fix, the `NO_AUDIO`
+distinction, the confirmation-flow note) is historical — accurate for
+when it was live, no longer true of the product today. By explicit user
+decision, Video Check no longer extracts or scores a video's audio
+track at all; voice-spoof detection is standalone Audio Check's job
+only now. `extract_video_audio_analysis()` was deleted from
+`backend/main.py`, and `/analyze/video` no longer populates
+`audio_analysis` on new `Upload` rows. The `audio_analysis` DB column,
+`UploadOut.audio_analysis` schema field, and the PDF report's "Audio
+Track Analysis" section were all deliberately left in place — already-
+analyzed videos from before this change keep showing their real stored
+result in History/old PDF reports rather than having it retroactively
+hidden; the column simply never gets written to again for anything
+new.
 
 Not pursued: RawNet2/AASIST or other specialized anti-spoofing
 architectures (the simple CNN was the deliberate first-pass choice);

@@ -421,39 +421,6 @@ function AnalysisResult({ result, onResultChange, onError }) {
                   </p>
                 </>
               )}
-              {result.audio_analysis?.verdict === 'NO_AUDIO' && (
-                <div className="audio-analysis-block">
-                  <div className="frame-timeline-label">Audio track analysis</div>
-                  <p className="metadata-empty">No audio track was found in this video.</p>
-                </div>
-              )}
-              {result.audio_analysis?.verdict === 'SPOOF' && (
-                <div className="audio-analysis-block">
-                  <div className="frame-timeline-label">Audio track analysis</div>
-                  <p className="metadata-empty" style={{ marginBottom: 8 }}>
-                    This video's audio track was also checked for synthetic/TTS speech —
-                    independent of the visual verdict above.
-                  </p>
-                  <div className={`verdict-badge ${badgeClass(result.audio_analysis.verdict)}`} style={{ marginBottom: 8 }}>
-                    {result.audio_analysis.verdict}
-                  </div>
-                  <div className="signal-readout">
-                    {Object.entries(result.audio_analysis.class_scores || {})
-                      .sort((a, b) => b[1] - a[1])
-                      .map(([key, pct]) => (
-                        <div className="sig-row" key={key}>
-                          <div className="sig-top">
-                            <span>{sigLabel(key)}</span>
-                            <b>{pct.toFixed(1)}%</b>
-                          </div>
-                          <div className="sig-track">
-                            <div className={`sig-fill ${sigKind(key)}`} style={{ width: `${pct}%` }} />
-                          </div>
-                        </div>
-                      ))}
-                  </div>
-                </div>
-              )}
             </div>
           )}
           <div className="fact-check-section">

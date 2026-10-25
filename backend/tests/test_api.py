@@ -27,7 +27,7 @@ from main import (
     extract_video_metadata, extract_video_creation_metadata, extract_c2pa_provenance,
     extract_frames_from_video, face_detector, _has_face, _face_count, compute_user_stats,
     _model_version, estimate_jpeg_quality, assess_image_compression, assess_video_compression,
-    audio_model, AUDIO_NORM_MEAN, AUDIO_SAMPLE_RATE, extract_video_audio_analysis,
+    audio_model, AUDIO_NORM_MEAN, AUDIO_SAMPLE_RATE,
     assess_audio_quality, predict_audio, build_audio_explanation,
     AUDIO_CONFIDENT_SPOOF_THRESHOLD,
 )
@@ -74,7 +74,7 @@ def _make_sine_wav(path, seconds=4.0, freq=220.0, sr=AUDIO_SAMPLE_RATE):
 def _make_sine_m4a(path, seconds=4.0, freq=220.0, sr=AUDIO_SAMPLE_RATE):
     """A real M4A/AAC file (not just a renamed WAV) — transcoded from a sine
     tone via moviepy's bundled ffmpeg, the same mechanism already proven in
-    extract_video_audio_analysis. soundfile/libsndfile cannot decode M4A at
+    ensure_soundfile_readable. soundfile/libsndfile cannot decode M4A at
     all (confirmed: 'M4A' is absent from sf.available_formats()), so this is
     the only way to get a file genuinely exercising that failure mode."""
     from moviepy import AudioFileClip
@@ -800,6 +800,9 @@ def test_analyze_video_deepfake_real_model_inference():
     assert meta["compression"] is not None
     assert meta["compression"]["bits_per_pixel"] > 0
     assert isinstance(meta["compression"]["heavily_compressed"], bool)
+    # Video Check no longer runs the secondary voice-spoof signal on the
+    # video's audio track -- that's standalone Audio Check's job now.
+    assert data["audio_analysis"] is None
 
 
 @pytest.mark.skipif(not os.path.exists(REAL_VIDEO), reason="sample video not present on this machine")
@@ -1059,67 +1062,6 @@ def test_predict_audio_never_asserts_real_above_threshold(tmp_path):
     explanation = build_audio_explanation(verdict, reason)
     assert "not because the model's prediction was close" not in explanation
     assert "UNCERTAIN" not in explanation
-
-
-@needs_audio_model
-def test_video_audio_track_analysis_is_populated_when_present(tmp_path):
-    """extract_video_audio_analysis directly, rather than through
-    /analyze/video, so this doesn't also need the (unrelated) deepfake/
-    ai-generated video models loaded just to exercise the audio path."""
-    from moviepy import AudioClip, ColorClip
-
-    video_path = tmp_path / "with_audio.mp4"
-    tone = AudioClip(lambda t: 0.2 * np.sin(2 * np.pi * 220 * t), duration=2, fps=AUDIO_SAMPLE_RATE)
-    clip = ColorClip(size=(64, 64), color=(0, 0, 0), duration=2).with_audio(tone)
-    clip.write_videofile(str(video_path), fps=10, logger=None, audio_codec="aac")
-    clip.close()
-
-    result = extract_video_audio_analysis(str(video_path))
-    assert result is not None
-    assert result["verdict"] in ("SPOOF", "UNCERTAIN")  # never REAL automatically
-    if result["verdict"] == "SPOOF":
-        assert set(result["class_scores"].keys()) == {"bonafide", "spoof"}
-
-
-def test_video_audio_track_analysis_says_so_explicitly_when_no_audio_track(tmp_path):
-    """A genuinely silent-of-audio-stream video (clip.audio is None) is a
-    different case from an unreadable file -- distinct enough to say so
-    explicitly in the UI (see NO_AUDIO in extract_video_audio_analysis),
-    not the same as the generic except-Exception None below."""
-    from moviepy import ColorClip
-
-    video_path = tmp_path / "no_audio.mp4"
-    clip = ColorClip(size=(64, 64), color=(0, 0, 0), duration=1)
-    clip.write_videofile(str(video_path), fps=10, logger=None)
-    clip.close()
-
-    result = extract_video_audio_analysis(str(video_path))
-    assert result == {"verdict": "NO_AUDIO", "confidence": None, "class_scores": None, "quality_issue": None}
-
-
-def test_video_audio_track_analysis_is_none_for_an_unreadable_file():
-    """A genuinely unreadable file is a different case from no-audio-track
-    (above) -- stays silent (None), since we don't actually know whether
-    audio exists, unlike the explicit NO_AUDIO case."""
-    assert extract_video_audio_analysis(__file__) is None
-
-
-@needs_audio_model
-def test_video_audio_track_analysis_hides_confidence_when_track_is_near_silent(tmp_path):
-    from moviepy import AudioClip, ColorClip
-
-    video_path = tmp_path / "silent_audio.mp4"
-    silence = AudioClip(lambda t: 0 * t, duration=2, fps=AUDIO_SAMPLE_RATE)
-    clip = ColorClip(size=(64, 64), color=(0, 0, 0), duration=2).with_audio(silence)
-    clip.write_videofile(str(video_path), fps=10, logger=None, audio_codec="aac")
-    clip.close()
-
-    result = extract_video_audio_analysis(str(video_path))
-    assert result is not None
-    assert result["verdict"] == "UNCERTAIN"
-    assert result["confidence"] is None
-    assert result["class_scores"] is None
-    assert result["quality_issue"] == "too quiet to analyze reliably"
 
 
 # ---------- history ----------
