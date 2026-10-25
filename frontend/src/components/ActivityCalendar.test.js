@@ -1,4 +1,4 @@
-import { screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
 import ActivityCalendar from './ActivityCalendar';
 import { getMyUploads, getMyStats } from '../api';
 import { renderWithProviders, emptyStats } from '../test-utils/renderWithProviders';
@@ -75,6 +75,29 @@ test('clicking a different day in the grid shows that day instead', async () => 
   fireEvent.click(dayButtons[0]); // the 1st of the current month
 
   expect(await screen.findByText('AI-Generated Image Check')).toBeInTheDocument();
+});
+
+test('dates outside [account creation, today] are shown but not clickable', async () => {
+  getMyUploads.mockResolvedValue({ data: [] });
+  const today = new Date();
+  const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  // Account created exactly today -- every other day in the displayed
+  // (current) month, before or after, must be out of range.
+  getMyStats.mockResolvedValue({ data: { ...emptyStats, member_since: todayMidnight.toISOString() } });
+
+  renderWithProviders(<ActivityCalendar onClose={jest.fn()} />);
+
+  const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+  await waitFor(() => {
+    const clickableDays = document.querySelectorAll('.activity-calendar-day:not(.empty):not(.out-of-range)');
+    expect(clickableDays).toHaveLength(1); // only today
+    expect(clickableDays[0].tagName).toBe('BUTTON');
+  });
+
+  const outOfRangeDays = document.querySelectorAll('.activity-calendar-day.out-of-range');
+  expect(outOfRangeDays).toHaveLength(daysInMonth - 1);
+  // Out-of-range cells render as inert markup, not interactive buttons.
+  outOfRangeDays.forEach((el) => expect(el.tagName).not.toBe('BUTTON'));
 });
 
 test('the close button calls onClose', async () => {

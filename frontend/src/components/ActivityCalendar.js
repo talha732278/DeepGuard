@@ -15,9 +15,13 @@ const dateKey = (d) => {
 
 // A real month calendar of what was checked and when — grouped from the
 // same upload history the History page already shows, not a new fetch.
+const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+
 function ActivityCalendar({ onClose }) {
-  const { history } = useDashboard();
+  const { history, stats } = useDashboard();
   const today = new Date();
+  const todayStart = startOfDay(today);
+  const accountCreatedStart = stats?.member_since ? startOfDay(new Date(stats.member_since)) : null;
   const [monthCursor, setMonthCursor] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
   const [selectedDate, setSelectedDate] = useState(dateKey(today));
 
@@ -105,6 +109,17 @@ function ActivityCalendar({ onClose }) {
                 {cells.map((d, i) => {
                   if (!d) return <span key={`empty-${i}`} className="activity-calendar-day empty" />;
                   const key = dateKey(d);
+                  // Only dates from account creation through today are real
+                  // activity days -- nothing could have happened before the
+                  // account existed, and the future hasn't happened yet.
+                  const inRange = d >= (accountCreatedStart || d) && d <= todayStart;
+                  if (!inRange) {
+                    return (
+                      <span key={key} className="activity-calendar-day out-of-range">
+                        <span className="activity-calendar-day-num">{d.getDate()}</span>
+                      </span>
+                    );
+                  }
                   const items = byDate[key] || [];
                   const isToday = key === dateKey(today);
                   const isSelected = key === selectedDate;

@@ -749,7 +749,11 @@ a { color: inherit; text-decoration: none; }
 
 .activity-calendar-day.empty { cursor: default; }
 
-.activity-calendar-day:not(.empty):hover {
+/* Outside the account's lifetime (before it existed, or the future) --
+   shown for grid context but deliberately inert, not a <button>. */
+.activity-calendar-day.out-of-range { cursor: default; opacity: 0.35; }
+
+.activity-calendar-day:not(.empty):not(.out-of-range):hover {
   border-color: var(--line-bright);
   color: var(--ink);
 }
