@@ -2228,3 +2228,34 @@ def test_analyze_deepfake_is_uncertain_rather_than_crashing_with_no_models(monke
     result = analyze_deepfake(_two_person_frames(), "no_models.mp4")
     assert result["verdict"] == "UNCERTAIN"
     assert result["confidence"] is None and result["people"] is None
+
+
+# --- Fact-checking assistant ---
+
+def test_fact_check_model_round_trips_via_db(db_session=None):
+    db = SessionLocal()
+    try:
+        user = models.User(email="facttest@example.com", username="facttest",
+                            hashed_password="x", is_verified=True)
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
+        fc = models.FactCheck(
+            user_id=user.id, upload_id=None, claim="The sky is blue.",
+            verdict="SUPPORTED", explanation="Multiple sources confirm this.",
+            sources=[{"title": "Sky color", "url": "https://example.com", "snippet": "..."}],
+        )
+        db.add(fc)
+        db.commit()
+        db.refresh(fc)
+
+        assert fc.id is not None
+        assert fc.upload_id is None
+        assert fc.sources[0]["title"] == "Sky color"
+        assert fc.created_at is not None
+    finally:
+        db.query(models.FactCheck).delete()
+        db.query(models.User).filter(models.User.email == "facttest@example.com").delete()
+        db.commit()
+        db.close()

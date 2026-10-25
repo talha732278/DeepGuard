@@ -59,3 +59,16 @@ class Upload(Base):
         filename was always implicitly present (file_path = UPLOAD_DIR +
         file.filename), just never split out for the API to return."""
         return os.path.basename(self.file_path) if self.file_path else None
+
+
+class FactCheck(Base):
+    __tablename__ = "fact_checks"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"))
+    upload_id = Column(Integer, ForeignKey("uploads.id"), nullable=True)
+    claim = Column(String)
+    verdict = Column(String)
+    explanation = Column(String, nullable=True)
+    sources = Column(JSON, nullable=True)
+    media_path = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)

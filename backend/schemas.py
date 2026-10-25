@@ -57,6 +57,18 @@ class UploadOut(BaseModel):
     class Config:
         from_attributes = True
 
+
+class FactCheckOut(BaseModel):
+    id: int
+    upload_id: Optional[int] = None
+    claim: str
+    verdict: str
+    explanation: Optional[str] = None
+    sources: Optional[List[Dict]] = None
+    created_at: datetime
+    class Config:
+        from_attributes = True
+
 class ConfirmVerdictRequest(BaseModel):
     verdict: str
 
