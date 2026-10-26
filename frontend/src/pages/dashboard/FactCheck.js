@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { UploadCloud } from 'lucide-react';
 import { factCheck, getRecentFactChecks, getErrorMessage } from '../../api';
+import { useDashboard } from '../../context/DashboardContext';
 import FactCheckResult from '../../components/FactCheckResult';
 import { badgeClass } from '../../utils/dashboardHelpers';
 
 function FactCheck() {
+  const { refreshStats } = useDashboard();
   const [claim, setClaim] = useState('');
   const [file, setFile] = useState(null);
   const [fileName, setFileName] = useState('');
@@ -33,6 +35,7 @@ function FactCheck() {
       if (res.data && res.data.id !== undefined) {
         setRecent((prev) => [res.data, ...prev]);
       }
+      refreshStats();
     } catch (err) {
       setError(getErrorMessage(err, 'Could not check this claim. Please try again.'));
     } finally {

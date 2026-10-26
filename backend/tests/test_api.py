@@ -2403,6 +2403,56 @@ def test_search_brave_parses_real_shaped_results(monkeypatch):
     }
 
 
+def test_search_brave_requests_undecorated_snippets(monkeypatch):
+    """Brave highlights query-matched terms in snippets with <strong>
+    markers by default, which rendered as literal "<strong>" text in the
+    UI (snippets are shown as plain text, never parsed as HTML) --
+    text_decorations=false asks Brave for clean text instead."""
+    monkeypatch.setattr(fact_check, "BRAVE_API_KEY", "fake-key-for-test")
+
+    class _FakeResponse:
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return json.dumps({"web": {"results": []}}).encode()
+
+    captured = {}
+    def _fake_urlopen(req, timeout=10):
+        captured["url"] = req.full_url
+        return _FakeResponse()
+    monkeypatch.setattr(fact_check.urllib_request, "urlopen", _fake_urlopen)
+
+    fact_check.search_brave("why is the sky blue")
+    assert "text_decorations=false" in captured["url"]
+
+
+def test_search_brave_unescapes_html_entities_in_title_and_snippet(monkeypatch):
+    """Brave still HTML-entity-encodes special characters (e.g. an
+    apostrophe as &#x27;) even with text_decorations=false -- that param
+    only controls the <strong> markers, not entity encoding."""
+    monkeypatch.setattr(fact_check, "BRAVE_API_KEY", "fake-key-for-test")
+
+    class _FakeResponse:
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return json.dumps({
+                "web": {"results": [
+                    {"title": "Rayleigh&#x27;s law", "url": "https://example.com",
+                     "description": "Named after Lord Rayleigh, who described it in the 1870&#x27;s &amp; beyond."},
+                ]}
+            }).encode()
+
+    monkeypatch.setattr(fact_check.urllib_request, "urlopen", lambda req, timeout=10: _FakeResponse())
+    results = fact_check.search_brave("rayleigh scattering")
+    assert results[0]["title"] == "Rayleigh's law"
+    assert results[0]["snippet"] == "Named after Lord Rayleigh, who described it in the 1870's & beyond."
+
+
 def test_search_brave_returns_empty_list_on_request_failure(monkeypatch):
     monkeypatch.setattr(fact_check, "BRAVE_API_KEY", "fake-key-for-test")
 

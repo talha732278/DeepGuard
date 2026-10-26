@@ -4,6 +4,7 @@ import { MapContainer, TileLayer, CircleMarker, Popup } from 'react-leaflet';
 import { UploadCloud, MapPin, TriangleAlert, CircleCheck, HelpCircle } from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
 import { geolocate, verifyGeolocation, getRecentGeolocations, getErrorMessage } from '../../api';
+import { useDashboard } from '../../context/DashboardContext';
 
 const WORLD_CENTER = [20, 0];
 
@@ -30,6 +31,7 @@ function verificationBannerClass(verdict) {
 }
 
 function GeoLocation() {
+  const { refreshStats } = useDashboard();
   const [file, setFile] = useState(null);
   const [fileName, setFileName] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -58,6 +60,7 @@ function GeoLocation() {
       const res = await geolocate(file);
       setResult(res.data);
       setRecent((prev) => [res.data, ...prev]);
+      refreshStats();
     } catch (err) {
       setError(getErrorMessage(err, 'Could not locate this image. Please try again.'));
     } finally {
@@ -73,6 +76,7 @@ function GeoLocation() {
       const res = await verifyGeolocation(result.id);
       setResult(res.data);
       setRecent((prev) => prev.map((g) => (g.id === res.data.id ? res.data : g)));
+      refreshStats();
     } catch (err) {
       setError(getErrorMessage(err, 'Could not verify this location. Please try again.'));
     } finally {

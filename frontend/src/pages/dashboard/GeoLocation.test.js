@@ -1,12 +1,14 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
 import GeoLocation from './GeoLocation';
-import { geolocate, verifyGeolocation, getRecentGeolocations } from '../../api';
+import { geolocate, verifyGeolocation, getRecentGeolocations, getMyUploads, getMyStats } from '../../api';
+import { renderWithProviders, emptyStats } from '../../test-utils/renderWithProviders';
 
 jest.mock('../../api', () => ({
   geolocate: jest.fn(),
   verifyGeolocation: jest.fn(),
   getRecentGeolocations: jest.fn(),
+  getMyUploads: jest.fn(),
+  getMyStats: jest.fn(),
   getErrorMessage: (err, fallback) => err?.response?.data?.detail || fallback,
 }));
 
@@ -25,14 +27,18 @@ jest.mock('react-leaflet', () => ({
 }));
 
 function renderPage() {
-  return render(<MemoryRouter><GeoLocation /></MemoryRouter>);
+  return renderWithProviders(<GeoLocation />);
 }
 
 beforeEach(() => {
   geolocate.mockReset();
   verifyGeolocation.mockReset();
   getRecentGeolocations.mockReset();
+  getMyUploads.mockReset();
+  getMyStats.mockReset();
   getRecentGeolocations.mockResolvedValue({ data: [] });
+  getMyUploads.mockResolvedValue({ data: [] });
+  getMyStats.mockResolvedValue({ data: emptyStats });
 });
 
 function attachFile() {
@@ -186,5 +192,21 @@ describe('GeoLocation standalone page', () => {
 
     expect(await screen.findByText('verification limit reached')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /verify with street view/i })).toBeInTheDocument();
+  });
+
+  it('refreshes dashboard stats after a successful check and after a successful verification', async () => {
+    geolocate.mockResolvedValueOnce({ data: EXIF_WITH_CANDIDATE_RESULT });
+    verifyGeolocation.mockResolvedValueOnce({
+      data: { ...EXIF_WITH_CANDIDATE_RESULT, verification_verdict: 'MATCH', verification_matched_index: 0 },
+    });
+    renderPage();
+    await waitFor(() => expect(getMyStats).toHaveBeenCalledTimes(1)); // initial dashboard-mount fetch
+
+    attachFile();
+    fireEvent.click(screen.getByRole('button', { name: /find location/i }));
+    await waitFor(() => expect(getMyStats).toHaveBeenCalledTimes(2)); // re-fetched after the check
+
+    fireEvent.click(screen.getByRole('button', { name: /verify with street view/i }));
+    await waitFor(() => expect(getMyStats).toHaveBeenCalledTimes(3)); // re-fetched after verification too
   });
 });

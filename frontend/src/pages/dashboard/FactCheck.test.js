@@ -1,16 +1,30 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
 import FactCheck from './FactCheck';
-import { factCheck, getRecentFactChecks } from '../../api';
+import { factCheck, getRecentFactChecks, getMyUploads, getMyStats } from '../../api';
+import { renderWithProviders, emptyStats } from '../../test-utils/renderWithProviders';
 
-jest.mock('../../api');
+jest.mock('../../api', () => ({
+  factCheck: jest.fn(),
+  getRecentFactChecks: jest.fn(),
+  getMyUploads: jest.fn(),
+  getMyStats: jest.fn(),
+  downloadReport: jest.fn(),
+  confirmVerdict: jest.fn(),
+  getErrorMessage: (err, fallback) => err?.response?.data?.detail || fallback,
+}));
 
 function renderPage() {
-  return render(<MemoryRouter><FactCheck /></MemoryRouter>);
+  return renderWithProviders(<FactCheck />);
 }
 
 beforeEach(() => {
+  factCheck.mockReset();
+  getRecentFactChecks.mockReset();
+  getMyUploads.mockReset();
+  getMyStats.mockReset();
   getRecentFactChecks.mockResolvedValue({ data: [] });
+  getMyUploads.mockResolvedValue({ data: [] });
+  getMyStats.mockResolvedValue({ data: emptyStats });
 });
 
 describe('FactCheck standalone page', () => {
@@ -57,5 +71,16 @@ describe('FactCheck standalone page', () => {
     fireEvent.click(screen.getByRole('button', { name: /check claim/i }));
 
     expect(await screen.findByText('brand new claim', { selector: '.recent-fact-check-claim' })).toBeInTheDocument();
+  });
+
+  it('refreshes dashboard stats after a successful check, so the daily counter updates without a page reload', async () => {
+    factCheck.mockResolvedValueOnce({ data: { verdict: 'SUPPORTED', explanation: 'e', sources: [] } });
+    renderPage();
+    await waitFor(() => expect(getMyStats).toHaveBeenCalledTimes(1)); // the initial dashboard-mount fetch
+
+    fireEvent.change(screen.getByPlaceholderText(/enter a claim/i), { target: { value: 'a claim' } });
+    fireEvent.click(screen.getByRole('button', { name: /check claim/i }));
+
+    await waitFor(() => expect(getMyStats).toHaveBeenCalledTimes(2)); // re-fetched after the check completes
   });
 });

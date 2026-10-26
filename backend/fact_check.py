@@ -3,6 +3,7 @@ Claude Haiku 4.5 to weigh it against the claim. See
 docs/superpowers/specs/2026-10-25-fact-checking-assistant-design.md for
 the full design and the cost model that drove these choices."""
 import base64
+import html
 import io
 import json
 import os
@@ -27,7 +28,12 @@ def search_brave(claim: str) -> list[dict]:
     if not BRAVE_API_KEY:
         print(f"DEV MODE: BRAVE_API_KEY not set — would have searched for: {claim!r}")
         return []
-    query = urllib_parse.urlencode({"q": claim, "count": BRAVE_RESULT_COUNT})
+    # text_decorations=false: Brave highlights query-matched terms in
+    # snippets with <strong> markers by default, which rendered as literal
+    # "<strong>" text in the UI (plain text, never parsed as HTML) — this
+    # asks Brave for clean text instead rather than stripping tags after
+    # the fact.
+    query = urllib_parse.urlencode({"q": claim, "count": BRAVE_RESULT_COUNT, "text_decorations": "false"})
     req = urllib_request.Request(
         f"{BRAVE_SEARCH_URL}?{query}",
         headers={"Accept": "application/json", "X-Subscription-Token": BRAVE_API_KEY},
@@ -45,7 +51,16 @@ def search_brave(claim: str) -> list[dict]:
         return []
     results = (data.get("web") or {}).get("results") or []
     return [
-        {"title": r.get("title", ""), "url": r.get("url", ""), "snippet": r.get("description", "")}
+        {
+            "title": html.unescape(r.get("title", "")),
+            "url": r.get("url", ""),
+            # Brave still HTML-entity-encodes special characters (e.g. an
+            # apostrophe as &#x27;) in titles/snippets even with
+            # text_decorations=false, since that param only controls the
+            # <strong> highlight markers — unescape so the UI shows the
+            # real character instead of the literal entity.
+            "snippet": html.unescape(r.get("description", "")),
+        }
         for r in results
     ]
 
