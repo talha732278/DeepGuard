@@ -28,7 +28,15 @@ echo "==> Restarting the backend service"
 sudo systemctl restart deepguard-backend
 
 echo "==> Waiting for it to come back up"
-for i in $(seq 1 30); do
+# 45 tries x 2s = 90s. Bumped from 60s (2026-10-05, commit 83efa4e) because
+# the geolocation feature added a GeoCLIP model load at startup -- measured
+# ~22.5s extra on a cached-weights restart. The VERY FIRST restart after
+# this deploy on a given VM is a separate story: GeoCLIP downloads its
+# weights fresh (~363s, not 22.5s) since nothing is cached yet, so even
+# this bumped window will still report FAILED once, harmlessly, on that
+# one deploy -- check `sudo journalctl -u deepguard-backend -f` instead of
+# trusting this script's verdict when that happens, same lesson as before.
+for i in $(seq 1 45); do
     if curl -sf http://localhost:8000/docs > /dev/null; then
         echo "==> Deploy successful — backend responding"
         exit 0
@@ -36,7 +44,7 @@ for i in $(seq 1 30); do
     sleep 2
 done
 
-echo "==> FAILED: backend did not come back up within 60s after restart"
+echo "==> FAILED: backend did not come back up within 90s after restart"
 echo "==> Recent logs:"
 sudo journalctl -u deepguard-backend -n 40 --no-pager
 exit 1
