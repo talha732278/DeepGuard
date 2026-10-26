@@ -6,7 +6,9 @@ import { badgeClass } from './utils/dashboardHelpers';
 // http://localhost/, so this exercises the "/" (Landing) route.
 test('renders the landing page with the DeepGuard brand and hero heading', () => {
   render(<App />);
-  expect(screen.getByText('DeepGuard')).toBeInTheDocument();
+  // "DeepGuard" legitimately appears more than once (nav brand, comparison
+  // table column header, footer) -- scope to the nav brand specifically.
+  expect(screen.getByText('DeepGuard', { selector: '.landing-nav-brand' })).toBeInTheDocument();
   expect(screen.getByText(/Know what's/i)).toBeInTheDocument();
 });
 

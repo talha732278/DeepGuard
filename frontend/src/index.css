@@ -1868,6 +1868,106 @@ tr:hover td { background: var(--panel2); }
   color: var(--ink-dim);
 }
 
+.compare-section {
+  padding: 88px 0;
+  border-bottom: 1.5px solid var(--line);
+}
+
+.compare-section h2 {
+  font-size: clamp(2rem, 4.4vw, 3rem);
+  margin-top: 16px;
+  margin-bottom: 16px;
+  color: var(--ink);
+}
+
+.compare-intro {
+  max-width: 640px;
+  color: var(--ink-dim);
+  font-size: 0.95rem;
+  font-weight: 500;
+  line-height: 1.6;
+  margin-bottom: 36px;
+}
+
+.compare-table-wrap {
+  border: 1.5px solid var(--line-bright);
+  border-radius: var(--radius-lg);
+  overflow-x: auto;
+}
+
+.compare-table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+}
+
+.compare-table th, .compare-table td {
+  border-bottom: 1.5px solid var(--line);
+  padding: 16px 18px;
+}
+
+.compare-table tr:last-child td { border-bottom: none; }
+
+.compare-table thead th {
+  text-align: center;
+  font: 700 12px/1 var(--sans);
+  letter-spacing: 0.04em;
+  color: var(--ink-dim);
+  background: var(--panel2);
+  border-bottom: 1.5px solid var(--line-bright);
+}
+
+.cmp-label-col {
+  text-align: left;
+  font: 600 13.5px/1.4 var(--sans);
+  color: var(--ink);
+  min-width: 220px;
+  position: sticky;
+  left: 0;
+  background: var(--panel);
+  z-index: 1;
+}
+
+thead .cmp-label-col { background: var(--panel2); }
+
+.cmp-us-col {
+  background: rgba(255, 144, 232, 0.08);
+}
+
+thead .cmp-us-col {
+  color: var(--pink);
+  background: rgba(255, 144, 232, 0.12);
+}
+
+.cmp-cell {
+  text-align: center;
+  vertical-align: middle;
+}
+
+.cmp-cell svg, .cmp-note {
+  display: block;
+  margin: 0 auto;
+}
+
+.cmp-note {
+  font: 600 10.5px/1.3 var(--sans);
+  margin-top: 4px;
+  max-width: 120px;
+}
+
+.cmp-yes { color: var(--green); }
+.cmp-no { color: var(--red); }
+.cmp-partial { color: var(--amber); }
+.cmp-unknown { color: var(--ink-dim); }
+
+.compare-footnote {
+  margin-top: 18px;
+  font: 500 12px/1.6 var(--sans);
+  color: var(--ink-dim);
+}
+
+.compare-footnote a { color: var(--pink); font-weight: 700; }
+
 .how-steps {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

@@ -9,6 +9,9 @@ import {
   ListChecks,
   Sparkles,
   ArrowRight,
+  CircleCheck,
+  XCircle,
+  Minus,
 } from 'lucide-react';
 import ThemeToggle from '../components/ThemeToggle';
 
@@ -21,6 +24,40 @@ const stagger = {
   hidden: {},
   show: { transition: { staggerChildren: 0.1 } },
 };
+
+// Every row here is something we can actually back up — see MODEL_CARD.md /
+// the live /transparency page for DeepGuard's own column, and the 2026-10-26
+// research session for the competitors' (live-tested where their upload flow
+// allowed it, not assumed from marketing copy). "partial" / "unknown" are
+// deliberate, not softened to a clean yes/no — a claim we can't verify isn't
+// the same as a confirmed "no".
+const COMPARISON_ROWS = [
+  { label: 'Published accuracy with a real methodology', us: 'yes', zerogpt: 'no', hive: 'no', aiornot: 'partial' },
+  { label: 'Discloses its own known limitations', us: 'yes', zerogpt: 'no', hive: 'no', aiornot: 'no' },
+  { label: 'Checks C2PA Content Credentials', us: 'yes', zerogpt: 'no', hive: 'yes', aiornot: 'unknown' },
+  { label: 'Reads EXIF camera/GPS metadata', us: 'yes', zerogpt: 'no', hive: 'unknown', aiornot: 'unknown' },
+  { label: 'Names which generator likely made it', us: 'no', zerogpt: 'no', hive: 'yes', aiornot: 'no' },
+  { label: 'Standalone fact-checking assistant', us: 'yes', zerogpt: 'no', hive: 'no', aiornot: 'no' },
+  { label: 'Geolocation + Street View cross-check', us: 'yes', zerogpt: 'no', hive: 'no', aiornot: 'no' },
+  { label: 'Downloadable evidence report (hash + PDF + QR)', us: 'yes', zerogpt: 'no', hive: 'no', aiornot: 'no' },
+];
+
+const STATUS = {
+  yes: { Icon: CircleCheck, className: 'cmp-yes', note: 'Yes' },
+  no: { Icon: XCircle, className: 'cmp-no', note: 'No' },
+  partial: { Icon: Minus, className: 'cmp-partial', note: 'Claims it, no methodology shown' },
+  unknown: { Icon: Minus, className: 'cmp-unknown', note: 'Not verified' },
+};
+
+function ComparisonCell({ value, highlight }) {
+  const { Icon, className, note } = STATUS[value];
+  return (
+    <td className={`cmp-cell ${className} ${highlight ? 'cmp-us-col' : ''}`}>
+      <Icon size={18} />
+      <span className="cmp-note">{note}</span>
+    </td>
+  );
+}
 
 function Landing({ isLoggedIn }) {
   return (
@@ -142,6 +179,52 @@ function Landing({ isLoggedIn }) {
               <p>Identify footage produced by generative video models rather than captured by a real camera.</p>
             </motion.div>
           </div>
+        </div>
+      </motion.section>
+
+      <motion.section
+        className="compare-section"
+        initial={{ opacity: 0, y: 24 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.15 }}
+        transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+      >
+        <div className="wrap">
+          <div className="kick">Comparison</div>
+          <h2>What sets DeepGuard apart</h2>
+          <p className="compare-intro">
+            Not a claim of higher accuracy — none of these publish enough to compare on that basis.
+            This is what's actually verifiable: what each one discloses, and what each one does
+            beyond a single yes/no guess.
+          </p>
+          <div className="compare-table-wrap">
+            <table className="compare-table">
+              <thead>
+                <tr>
+                  <th className="cmp-label-col">Feature</th>
+                  <th className="cmp-us-col">DeepGuard</th>
+                  <th>ZeroGPT</th>
+                  <th>Hive</th>
+                  <th>AI or Not</th>
+                </tr>
+              </thead>
+              <tbody>
+                {COMPARISON_ROWS.map((row) => (
+                  <tr key={row.label}>
+                    <td className="cmp-label-col">{row.label}</td>
+                    <ComparisonCell value={row.us} highlight />
+                    <ComparisonCell value={row.zerogpt} />
+                    <ComparisonCell value={row.hive} />
+                    <ComparisonCell value={row.aiornot} />
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="compare-footnote">
+            Researched directly, not assumed — live-tested against each tool, with sources on our{' '}
+            <Link to="/transparency">Model Transparency</Link> page.
+          </p>
         </div>
       </motion.section>
 
