@@ -1,0 +1,112 @@
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import GeoLocation from './GeoLocation';
+import { geolocate } from '../../api';
+
+jest.mock('../../api', () => ({
+  geolocate: jest.fn(),
+  getErrorMessage: (err, fallback) => err?.response?.data?.detail || fallback,
+}));
+
+// react-leaflet manipulates real DOM/canvas APIs leaflet assumes exist and
+// jsdom doesn't (tile image loading, container size measurement) -- stubbed
+// out here the same way other heavy visual libraries are in this codebase
+// (e.g. qrcode's toCanvas in AudioCheck.test.js), so these tests verify the
+// data passed to the map rather than leaflet's own rendering.
+jest.mock('react-leaflet', () => ({
+  MapContainer: ({ children }) => <div data-testid="map">{children}</div>,
+  TileLayer: () => null,
+  CircleMarker: ({ children, center }) => (
+    <div data-testid="circle-marker" data-lat={center[0]} data-lng={center[1]}>{children}</div>
+  ),
+  Popup: ({ children }) => <div>{children}</div>,
+}));
+
+function renderPage() {
+  return render(<MemoryRouter><GeoLocation /></MemoryRouter>);
+}
+
+beforeEach(() => {
+  geolocate.mockReset();
+});
+
+function attachFile() {
+  const file = new File(['fake-bytes'], 'photo.jpg', { type: 'image/jpeg' });
+  fireEvent.change(screen.getByLabelText(/choose an image to locate/i), { target: { files: [file] } });
+  return file;
+}
+
+describe('GeoLocation standalone page', () => {
+  it('disables the submit button until a file is attached', () => {
+    renderPage();
+    expect(screen.getByRole('button', { name: /find location/i })).toBeDisabled();
+    attachFile();
+    expect(screen.getByRole('button', { name: /find location/i })).not.toBeDisabled();
+  });
+
+  it('submits the attached file and shows the EXIF-confirmed banner plus candidates', async () => {
+    geolocate.mockResolvedValueOnce({
+      data: {
+        exif: { latitude: 31.52, longitude: 74.36, place_name: 'Lahore, Pakistan' },
+        visual_candidates: [
+          { latitude: 31.53, longitude: 74.37, probability: 0.4, place_name: 'Lahore, Pakistan' },
+        ],
+        mismatch: false,
+        mismatch_distance_km: 1.2,
+      },
+    });
+    renderPage();
+    const file = attachFile();
+    fireEvent.click(screen.getByRole('button', { name: /find location/i }));
+
+    await waitFor(() => expect(geolocate).toHaveBeenCalledWith(file));
+    expect(await screen.findByText(/confirms its location/i)).toBeInTheDocument();
+    expect(screen.getByText('Lahore, Pakistan', { selector: '.geo-candidate-place' })).toBeInTheDocument();
+    expect(screen.getByText('40% match')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /street view/i })).toHaveAttribute(
+      'href', 'https://www.google.com/maps?layer=c&cbll=31.53,74.37',
+    );
+  });
+
+  it('shows a mismatch warning banner when EXIF and the visual estimate disagree', async () => {
+    geolocate.mockResolvedValueOnce({
+      data: {
+        exif: { latitude: 31.52, longitude: 74.36, place_name: 'Lahore, Pakistan' },
+        visual_candidates: [{ latitude: 47.6, longitude: -122.3, probability: 0.3, place_name: 'Seattle, USA' }],
+        mismatch: true,
+        mismatch_distance_km: 11000.5,
+      },
+    });
+    renderPage();
+    attachFile();
+    fireEvent.click(screen.getByRole('button', { name: /find location/i }));
+
+    expect(await screen.findByText(/mismatch/i)).toBeInTheDocument();
+    expect(screen.getByText(/11000.5 km/)).toBeInTheDocument();
+  });
+
+  it('shows a neutral no-GPS banner when the photo has no EXIF location', async () => {
+    geolocate.mockResolvedValueOnce({
+      data: {
+        exif: null,
+        visual_candidates: [{ latitude: 1, longitude: 2, probability: 0.1, place_name: null }],
+        mismatch: false,
+        mismatch_distance_km: null,
+      },
+    });
+    renderPage();
+    attachFile();
+    fireEvent.click(screen.getByRole('button', { name: /find location/i }));
+
+    expect(await screen.findByText(/no gps data embedded/i)).toBeInTheDocument();
+  });
+
+  it('shows an error message when the request fails', async () => {
+    geolocate.mockRejectedValueOnce({ response: { data: { detail: 'bad image' } } });
+    renderPage();
+    attachFile();
+    fireEvent.click(screen.getByRole('button', { name: /find location/i }));
+
+    expect(await screen.findByText('bad image')).toBeInTheDocument();
+  });
+});

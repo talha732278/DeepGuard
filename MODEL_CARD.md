@@ -737,6 +737,79 @@ leaking a full video into `uploads/` on every standalone video fact-check;
 fixed by removing the source video once its frame is extracted, the same
 cleanup instinct already applied to the invalid-file path.
 
+## Geolocation (2026-10-26)
+
+A sixth feature family, and like the fact-checking assistant, built on no
+model trained in this project: a standalone `/dashboard/geolocation` page
+takes one uploaded image and returns where it was likely taken, combining
+two independent signals rather than trusting either alone:
+
+1. **EXIF GPS**, when present — reused from the existing
+   `extract_image_metadata` (already shipped 2026-09-15, see the EXIF
+   metadata section above). Exact, but easily absent (most app-shared
+   images strip it) or, in principle, falsified.
+2. **GeoCLIP** (`geoclip==1.3.0`, MIT license) — a pretrained CLIP-style
+   image→GPS embedding model, used as-is with no fine-tuning on this
+   project's own data, the same "adopt a pretrained third-party model
+   outright" pattern already used for the face-identity embedding
+   (`facenet-pytorch`'s VGGFace2, see above). Returns its top-5 GPS
+   candidates with relative-likelihood scores, always run — even when EXIF
+   is already present — specifically so a mismatch between the two signals
+   can be detected at all.
+
+**Measured accuracy (GeoCLIP's own published IM2GPS3k benchmark, not
+re-measured on this project's data — no labeled geolocation eval set exists
+here):** 14.11% of images within 1km (street level), 34.47% within 25km
+(city level), 50.65% within 200km (region level), 69.67% within 750km
+(country level), 83.82% within 2500km (continent level). This is
+meaningfully worse than EXIF when EXIF is present and accurate — the UI
+treats GeoCLIP as a cross-check / fallback, never a replacement for real
+GPS metadata.
+
+**Measured performance on this CPU-only machine:** first model load
+downloads weights and takes ~363s (one-time, cached under the same
+`~/.cache` pattern facenet-pytorch's VGGFace2 download already uses);
+subsequent loads ~22.5s (paid once at server startup, not per-request, same
+as every other model in this file); single-image inference ~17s.
+
+**Mismatch detection:** `MISMATCH_THRESHOLD_KM = 200` — chosen well above
+GeoCLIP's own city-level (25km) uncertainty band so ordinary model
+imprecision doesn't produce false-positive mismatches; only a genuine
+large-scale disagreement (e.g. falsified or wildly wrong EXIF, or a
+visually ambiguous image) crosses it. Not a trained/calibrated threshold
+(no ground-truth mismatch dataset exists to calibrate against) — a
+reasoned starting point, disclosed as such rather than presented as tuned.
+
+**New production dependency, flagged explicitly:** `geoclip==1.3.0`
+required bumping `Pillow` from `11.3.0` to `13.0.0` (`geoclip` pins
+`Pillow>=13.0.0,<14`); `moviepy==2.2.1`'s own metadata separately claims
+`Pillow<12.0`, but this was verified empirically before overriding it — the
+full backend suite (every moviepy-dependent test included, covering the
+M4A-transcode path) passes unchanged under Pillow 13, so moviepy's pin is
+stale/overly conservative rather than a real incompatibility. Also added
+`geopy==2.5.0` for reverse geocoding (place names) via Nominatim
+(OpenStreetMap's free service, no API key, 1 req/sec rate limit respected
+via `geopy`'s own `RateLimiter`).
+
+**Explicitly out of scope for this build:**
+- **No persistence.** Unlike every other analysis endpoint, `/geolocate`
+  writes nothing to the database and the uploaded file is deleted
+  immediately after processing — no "recent geolocations" history exists or
+  is planned.
+- **No Google Maps Platform dependency.** The interactive map uses Leaflet
+  + OpenStreetMap tiles (free, no API key); "Open in Google Street View" is
+  a plain deep-link (`google.com/maps?layer=c&cbll=...`), not an embedded
+  Street View Static API call, so it costs nothing and needs no key either.
+
+Tested with GeoCLIP monkeypatched to a fake model double (no real 17s
+inference needed to run the suite) covering: EXIF-only (model unavailable),
+visual-only (no EXIF), agreement (no mismatch), and disagreement (mismatch
+flagged with the real `geopy.distance.geodesic` great-circle distance).
+Also live-verified end-to-end via a real uploaded JPEG with synthetic EXIF
+GPS tags: real GeoCLIP inference, real Nominatim reverse-geocoding, and a
+correctly-flagged mismatch all confirmed working against the actually
+running backend, not just the mocked test suite.
+
 ## Compression-robustness evaluation (2026-09-22)
 
 Real-world uploads are rarely pristine — WhatsApp, Instagram, and repeated

@@ -26,6 +26,7 @@ from facenet_pytorch import InceptionResnetV1
 
 import models, schemas, auth
 import fact_check
+import geolocation
 from database import engine, get_db, Base
 from report import generate_report_pdf, _case_id_for, _upload_id_from_case_id
 
@@ -2003,6 +2004,32 @@ def analyze_audio_endpoint(file: UploadFile = File(...), db: Session = Depends(g
     db.commit()
     db.refresh(record)
     return record
+
+@app.post("/geolocate", response_model=schemas.GeolocationOut)
+def geolocate_endpoint(file: UploadFile = File(...),
+                        current_user: models.User = Depends(auth.get_current_user)):
+    """Standalone geolocation feature — deliberately stateless (no DB
+    record, no history), unlike every other analysis endpoint. Still
+    behind auth like the rest of the app, but there's no "my past
+    geolocations" view to build or persist toward."""
+    file_path = os.path.join(UPLOAD_DIR, file.filename)
+    with open(file_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+
+    try:
+        pil_image = Image.open(file_path)
+        pil_image.verify()
+    except (UnidentifiedImageError, OSError):
+        os.remove(file_path)
+        raise HTTPException(
+            status_code=400,
+            detail="This doesn't look like a valid image file. Please upload a JPG, PNG, or WEBP image.",
+        )
+
+    exif_metadata = extract_image_metadata(file_path)
+    result = geolocation.analyze_geolocation(file_path, exif_gps=exif_metadata)
+    os.remove(file_path)
+    return result
 
 @app.get("/my-uploads", response_model=list[schemas.UploadOut])
 def get_my_uploads(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):

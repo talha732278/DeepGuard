@@ -2810,3 +2810,156 @@ def test_recent_fact_checks_lists_only_this_users_standalone_checks(monkeypatch)
     assert resp.status_code == 200, resp.text
     claims = [fc["claim"] for fc in resp.json()]
     assert claims == ["standalone claim"]
+
+
+# ---------- geolocation ----------
+
+import geolocation  # noqa: E402
+
+
+class _FakeGeocodedLocation:
+    def __init__(self, address):
+        self.address = address
+
+
+def test_reverse_geocode_returns_address_from_nominatim(monkeypatch):
+    monkeypatch.setattr(
+        geolocation, "_rate_limited_reverse",
+        lambda query, **kw: _FakeGeocodedLocation("Seattle, Washington, United States"),
+    )
+    assert geolocation.reverse_geocode(47.6, -122.3) == "Seattle, Washington, United States"
+
+
+def test_reverse_geocode_degrades_to_none_on_no_result(monkeypatch):
+    monkeypatch.setattr(geolocation, "_rate_limited_reverse", lambda query, **kw: None)
+    assert geolocation.reverse_geocode(0.0, 0.0) is None
+
+
+def test_reverse_geocode_degrades_to_none_on_failure(monkeypatch):
+    def _raise(query, **kw):
+        raise TimeoutError("nominatim timed out")
+    monkeypatch.setattr(geolocation, "_rate_limited_reverse", _raise)
+    assert geolocation.reverse_geocode(1.0, 1.0) is None
+
+
+class _FakeGeoTensor:
+    """Minimal stand-in for the torch tensors GeoCLIP.predict returns —
+    just enough surface (.tolist()) for analyze_geolocation to consume,
+    without needing the real model loaded in every test run."""
+    def __init__(self, rows):
+        self._rows = rows
+    def tolist(self):
+        return self._rows
+
+
+class _FakeGeoCLIPModel:
+    def __init__(self, gps_rows, prob_rows):
+        self._gps_rows = gps_rows
+        self._prob_rows = prob_rows
+    def predict(self, image_path, top_k=5):
+        return _FakeGeoTensor(self._gps_rows), _FakeGeoTensor(self._prob_rows)
+
+
+def test_analyze_geolocation_with_no_geoclip_model_returns_exif_only(monkeypatch, tmp_path):
+    monkeypatch.setattr(geolocation, "geoclip_model", None)
+    monkeypatch.setattr(geolocation, "reverse_geocode", lambda lat, lon: "Lahore, Pakistan")
+    result = geolocation.analyze_geolocation(
+        str(tmp_path / "x.jpg"), exif_gps={"gps_latitude": 31.52, "gps_longitude": 74.36},
+    )
+    assert result["exif"] == {"latitude": 31.52, "longitude": 74.36, "place_name": "Lahore, Pakistan"}
+    assert result["visual_candidates"] == []
+    assert result["mismatch"] is False
+    assert result["mismatch_distance_km"] is None
+
+
+def test_analyze_geolocation_with_no_exif_returns_visual_candidates_only(monkeypatch, tmp_path):
+    fake_model = _FakeGeoCLIPModel([[48.93, -122.26], [48.94, -122.25]], [0.03, 0.02])
+    monkeypatch.setattr(geolocation, "geoclip_model", fake_model)
+    monkeypatch.setattr(geolocation, "reverse_geocode", lambda lat, lon: f"{lat},{lon} place")
+    result = geolocation.analyze_geolocation(str(tmp_path / "x.jpg"), exif_gps=None)
+    assert result["exif"] is None
+    assert len(result["visual_candidates"]) == 2
+    assert result["visual_candidates"][0]["latitude"] == 48.93
+    assert result["visual_candidates"][0]["probability"] == 0.03
+    assert result["mismatch"] is False
+    assert result["mismatch_distance_km"] is None
+
+
+def test_analyze_geolocation_flags_mismatch_when_exif_and_visual_disagree(monkeypatch, tmp_path):
+    """EXIF says Lahore; the visual top candidate is Seattle — thousands of
+    km apart, well past MISMATCH_THRESHOLD_KM."""
+    fake_model = _FakeGeoCLIPModel([[47.6, -122.3]], [0.5])
+    monkeypatch.setattr(geolocation, "geoclip_model", fake_model)
+    monkeypatch.setattr(geolocation, "reverse_geocode", lambda lat, lon: "somewhere")
+    result = geolocation.analyze_geolocation(
+        str(tmp_path / "x.jpg"), exif_gps={"gps_latitude": 31.52, "gps_longitude": 74.36},
+    )
+    assert result["mismatch"] is True
+    assert result["mismatch_distance_km"] > geolocation.MISMATCH_THRESHOLD_KM
+
+
+def test_analyze_geolocation_no_mismatch_when_exif_and_visual_agree(monkeypatch, tmp_path):
+    fake_model = _FakeGeoCLIPModel([[31.53, 74.37]], [0.5])  # ~1-2km from the EXIF point
+    monkeypatch.setattr(geolocation, "geoclip_model", fake_model)
+    monkeypatch.setattr(geolocation, "reverse_geocode", lambda lat, lon: "somewhere")
+    result = geolocation.analyze_geolocation(
+        str(tmp_path / "x.jpg"), exif_gps={"gps_latitude": 31.52, "gps_longitude": 74.36},
+    )
+    assert result["mismatch"] is False
+    assert result["mismatch_distance_km"] < geolocation.MISMATCH_THRESHOLD_KM
+
+
+def test_geolocate_endpoint_requires_auth():
+    with open(SAMPLE_IMAGE, "rb") as f:
+        resp = client.post("/geolocate", files={"file": ("x.jpg", f, "image/jpeg")})
+    assert resp.status_code == 401
+
+
+def test_geolocate_endpoint_rejects_invalid_file():
+    _, headers = _signup_and_login("geoinvalid")
+    resp = client.post("/geolocate", headers=headers,
+                        files={"file": ("not_an_image.jpg", io.BytesIO(b"not an image"), "image/jpeg")})
+    assert resp.status_code == 400
+
+
+def test_geolocate_endpoint_combines_exif_and_visual_estimate(monkeypatch, tmp_path):
+    _, headers = _signup_and_login("geoendpoint")
+
+    def _fake_analyze(image_path, exif_gps=None):
+        return {
+            "exif": {"latitude": 31.52, "longitude": 74.36, "place_name": "Lahore, Pakistan"},
+            "visual_candidates": [
+                {"latitude": 31.53, "longitude": 74.37, "probability": 0.4, "place_name": "Lahore, Pakistan"},
+            ],
+            "mismatch": False,
+            "mismatch_distance_km": 1.5,
+        }
+    monkeypatch.setattr(main.geolocation, "analyze_geolocation", _fake_analyze)
+
+    image_path = _make_image_with_exif(tmp_path / "geo_exif_test.jpg")
+    with open(image_path, "rb") as f:
+        resp = client.post("/geolocate", headers=headers,
+                            files={"file": ("geo_exif_test.jpg", f, "image/jpeg")})
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["exif"]["place_name"] == "Lahore, Pakistan"
+    assert len(data["visual_candidates"]) == 1
+    assert data["mismatch"] is False
+    assert data["mismatch_distance_km"] == 1.5
+
+
+def test_geolocate_endpoint_deletes_the_uploaded_file_afterwards(monkeypatch):
+    """Stateless feature: nothing is persisted, so the uploaded file must
+    not linger in uploads/ the way every other analysis endpoint's does."""
+    _, headers = _signup_and_login("geostateless")
+    monkeypatch.setattr(main.geolocation, "analyze_geolocation", lambda image_path, exif_gps=None: {
+        "exif": None, "visual_candidates": [], "mismatch": False, "mismatch_distance_km": None,
+    })
+
+    with open(SAMPLE_IMAGE, "rb") as f:
+        resp = client.post("/geolocate", headers=headers,
+                            files={"file": ("geo_stateless_test.jpg", f, "image/jpeg")})
+    assert resp.status_code == 200, resp.text
+    saved_path = os.path.join(main.UPLOAD_DIR, "geo_stateless_test.jpg")
+    assert not os.path.exists(saved_path)

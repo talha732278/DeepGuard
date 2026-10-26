@@ -83,6 +83,20 @@ class DuplicateCheckResponse(BaseModel):
     existing_verdict: Optional[str] = None
     existing_uploaded_at: Optional[datetime] = None
 
+class GeolocationPoint(BaseModel):
+    latitude: float
+    longitude: float
+    place_name: Optional[str] = None
+
+class GeolocationCandidate(GeolocationPoint):
+    probability: float
+
+class GeolocationOut(BaseModel):
+    exif: Optional[GeolocationPoint] = None
+    visual_candidates: List[GeolocationCandidate] = []
+    mismatch: bool = False
+    mismatch_distance_km: Optional[float] = None
+
 class PublicVerificationOut(BaseModel):
     """Deliberately lean — this is what an unauthenticated stranger who
     scanned a QR code on a printed/forwarded report sees. Confirms a real

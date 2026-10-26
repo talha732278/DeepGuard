@@ -14,6 +14,7 @@ import ImageCheck from './pages/dashboard/ImageCheck';
 import VideoCheck from './pages/dashboard/VideoCheck';
 import AudioCheck from './pages/dashboard/AudioCheck';
 import FactCheck from './pages/dashboard/FactCheck';
+import GeoLocation from './pages/dashboard/GeoLocation';
 import History from './pages/dashboard/History';
 
 function App() {
@@ -45,6 +46,7 @@ function App() {
           <Route path="video" element={<VideoCheck />} />
           <Route path="audio" element={<AudioCheck />} />
           <Route path="factcheck" element={<FactCheck />} />
+          <Route path="geolocation" element={<GeoLocation />} />
           <Route path="history" element={<History />} />
         </Route>
         <Route path="*" element={<Navigate to="/" />} />

@@ -15,7 +15,11 @@
 torch==2.13.0+cpu
 torchvision==0.28.0+cpu
 numpy==2.4.6
-Pillow==11.3.0
+# Bumped from 11.3.0 to satisfy geoclip's own Pillow>=13.0.0,<14 pin below.
+# moviepy's own metadata says it wants <12.0, but that's stale/overly
+# conservative -- verified empirically (full backend suite incl. every
+# moviepy-touching test, 178 passed/3 skipped) before bumping, not assumed.
+Pillow==13.0.0
 grad-cam==1.5.7
 
 # opencv-python-headless, not opencv-python: this server has no GUI/display
@@ -46,14 +50,23 @@ hachoir==3.4.0
 c2pa-python==0.37.10
 qrcode==8.2
 
-# Audio/voice-spoof detection: mel-spectrogram feature extraction
-# (torchaudio/soundfile) and extracting a video's audio track for the
-# secondary signal on Video Check. moviepy's imageio-ffmpeg dependency
-# bundles its own ffmpeg binary, so this needs no system ffmpeg install.
+# Audio/voice-spoof detection (standalone Audio Check page only): mel-
+# spectrogram feature extraction via torchaudio/soundfile. moviepy's
+# imageio-ffmpeg dependency bundles its own ffmpeg binary (used for M4A/AAC
+# transcoding, since libsndfile has no decoder for those), so this needs no
+# system ffmpeg install.
 torchaudio==2.11.0
 soundfile==0.14.0
 moviepy==2.2.1
 imageio-ffmpeg==0.6.0
+
+# Geolocation: GeoCLIP (CLIP-style image->GPS model, MIT license) for the
+# visual location estimate, combined with EXIF GPS (already extracted by
+# extract_image_metadata) for the standalone Geolocation page. geopy +
+# Nominatim turn raw lat/lon into a human-readable place name — no API key,
+# but respect its 1 req/sec rate limit.
+geoclip==1.3.0
+geopy==2.5.0
 
 # Face-identity verification for per-person deepfake/face-swap tracking
 # (track_faces in main.py): position proximity alone isn't enough to say

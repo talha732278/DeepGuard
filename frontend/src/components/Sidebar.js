@@ -1,5 +1,5 @@
 import { NavLink, Link } from 'react-router-dom';
-import { ShieldCheck, LayoutDashboard, Image as ImageIcon, Film, AudioLines, History as HistoryIcon, ScanEye, CircleCheck } from 'lucide-react';
+import { ShieldCheck, LayoutDashboard, Image as ImageIcon, Film, AudioLines, History as HistoryIcon, ScanEye, CircleCheck, MapPin } from 'lucide-react';
 
 const NAV_ITEMS = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -7,6 +7,7 @@ const NAV_ITEMS = [
   { to: '/dashboard/video', label: 'Video Checking', icon: Film },
   { to: '/dashboard/audio', label: 'Audio Checking', icon: AudioLines },
   { to: '/dashboard/factcheck', label: 'Fact Check', icon: CircleCheck },
+  { to: '/dashboard/geolocation', label: 'Geolocation', icon: MapPin },
   { to: '/dashboard/history', label: 'History', icon: HistoryIcon },
 ];
 
