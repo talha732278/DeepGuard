@@ -91,11 +91,25 @@ class GeolocationPoint(BaseModel):
 class GeolocationCandidate(GeolocationPoint):
     probability: float
 
-class GeolocationOut(BaseModel):
+class GeolocationComparison(BaseModel):
+    candidate_index: int
+    image_source: str  # "street_view" | "satellite" | "unavailable"
+    image_base64: Optional[str] = None
+
+class GeolocationCheckOut(BaseModel):
+    id: int
     exif: Optional[GeolocationPoint] = None
     visual_candidates: List[GeolocationCandidate] = []
     mismatch: bool = False
     mismatch_distance_km: Optional[float] = None
+    created_at: datetime
+    verification_verdict: Optional[str] = None
+    verification_matched_index: Optional[int] = None
+    verification_explanation: Optional[str] = None
+    verification_comparisons: Optional[List[GeolocationComparison]] = None
+    verified_at: Optional[datetime] = None
+    class Config:
+        from_attributes = True
 
 class PublicVerificationOut(BaseModel):
     """Deliberately lean — this is what an unauthenticated stranger who
@@ -148,3 +162,7 @@ class UserStatsOut(BaseModel):
     fact_checks_total: int
     fact_checks_today: int
     fact_checks_daily_limit: int
+    geolocations_total: int
+    geolocation_mismatches: int
+    verifications_today: int
+    verifications_daily_limit: int

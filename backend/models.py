@@ -72,3 +72,39 @@ class FactCheck(Base):
     sources = Column(JSON, nullable=True)
     media_path = Column(String, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class GeolocationCheck(Base):
+    __tablename__ = "geolocation_checks"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"))
+    file_path = Column(String)
+    exif_latitude = Column(Float, nullable=True)
+    exif_longitude = Column(Float, nullable=True)
+    exif_place_name = Column(String, nullable=True)
+    visual_candidates = Column(JSON, nullable=True)
+    mismatch = Column(Boolean, default=False)
+    mismatch_distance_km = Column(Float, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    # Street View verification is a separate, explicitly-triggered, paid
+    # second step (Google Maps Platform + one Claude vision call) — these
+    # stay null until/unless the user clicks "Verify with Street View".
+    verification_verdict = Column(String, nullable=True)
+    verification_matched_index = Column(Integer, nullable=True)
+    verification_explanation = Column(String, nullable=True)
+    verification_comparisons = Column(JSON, nullable=True)
+    verified_at = Column(DateTime, nullable=True)
+
+    @property
+    def exif(self):
+        """Derived from the three flat exif_* columns, not stored directly
+        — lets GeolocationCheckOut expose a nested {latitude, longitude,
+        place_name} object (matching the /geolocate response shape) via
+        plain from_attributes mapping, same trick as Upload.filename."""
+        if self.exif_latitude is None or self.exif_longitude is None:
+            return None
+        return {
+            "latitude": self.exif_latitude,
+            "longitude": self.exif_longitude,
+            "place_name": self.exif_place_name,
+        }

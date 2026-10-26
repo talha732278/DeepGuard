@@ -711,13 +711,14 @@ def verdict_options_for(media_type, detection_type):
         return ["REAL", "DEEPFAKE", "FACESWAP"]
     return ["REAL", "AI-GENERATED"]
 
-def compute_user_stats(user, uploads, fact_checks):
+def compute_user_stats(user, uploads, fact_checks, geolocations=None):
     """Aggregates a user's own real upload history into dashboard stats —
     pure aggregation over columns already stored (no new inference, no new
     DB columns), so it's Tier A: everything here is computed in Python
     from a single query result rather than dialect-specific SQL, kept
     portable across SQLite/Postgres and standalone-testable without a real
     DB session, same reasoning as assess_image_quality/compute_review_status."""
+    geolocations = geolocations or []
     images = [u for u in uploads if u.media_type == "image"]
     videos = [u for u in uploads if u.media_type == "video"]
     deepfake_videos = [u for u in videos if u.detection_type == "deepfake"]
@@ -751,6 +752,9 @@ def compute_user_stats(user, uploads, fact_checks):
 
     today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
     fact_check_today_count = sum(1 for f in fact_checks if f.created_at >= today_start)
+    verifications_today_count = sum(
+        1 for g in geolocations if g.verified_at is not None and g.verified_at >= today_start
+    )
 
     return {
         "email": user.email,
@@ -780,6 +784,10 @@ def compute_user_stats(user, uploads, fact_checks):
         "fact_checks_total": len(fact_checks),
         "fact_checks_today": fact_check_today_count,
         "fact_checks_daily_limit": FACT_CHECK_DAILY_LIMIT,
+        "geolocations_total": len(geolocations),
+        "geolocation_mismatches": sum(1 for g in geolocations if g.mismatch),
+        "verifications_today": verifications_today_count,
+        "verifications_daily_limit": STREETVIEW_VERIFY_DAILY_LIMIT,
     }
 
 # --- Grad-CAM + explanation ---
@@ -1477,6 +1485,11 @@ FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
 # /fact-check endpoint's cap check and compute_user_stats, so the number
 # is never duplicated as a magic constant in two places.
 FACT_CHECK_DAILY_LIMIT = 10
+# Same single-source-of-truth reasoning as FACT_CHECK_DAILY_LIMIT above,
+# but scoped to Street View verification specifically (not every
+# /geolocate check) — that's the one paid, real-money step in this
+# feature; the base EXIF+GeoCLIP check costs nothing per request.
+STREETVIEW_VERIFY_DAILY_LIMIT = 10
 VERIFICATION_TOKEN_TTL_HOURS = 24
 
 def _hash_token(token: str) -> str:
@@ -2005,13 +2018,13 @@ def analyze_audio_endpoint(file: UploadFile = File(...), db: Session = Depends(g
     db.refresh(record)
     return record
 
-@app.post("/geolocate", response_model=schemas.GeolocationOut)
-def geolocate_endpoint(file: UploadFile = File(...),
+@app.post("/geolocate", response_model=schemas.GeolocationCheckOut)
+def geolocate_endpoint(file: UploadFile = File(...), db: Session = Depends(get_db),
                         current_user: models.User = Depends(auth.get_current_user)):
-    """Standalone geolocation feature — deliberately stateless (no DB
-    record, no history), unlike every other analysis endpoint. Still
-    behind auth like the rest of the app, but there's no "my past
-    geolocations" view to build or persist toward."""
+    """Persists every check (unlike the first cut of this feature, which
+    was deliberately stateless) so the user has real history and so
+    /geolocate/{id}/verify can look the file back up by id instead of
+    requiring a second upload of the same image."""
     file_path = os.path.join(UPLOAD_DIR, file.filename)
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
@@ -2028,8 +2041,69 @@ def geolocate_endpoint(file: UploadFile = File(...),
 
     exif_metadata = extract_image_metadata(file_path)
     result = geolocation.analyze_geolocation(file_path, exif_gps=exif_metadata)
-    os.remove(file_path)
-    return result
+
+    exif = result["exif"] or {}
+    record = models.GeolocationCheck(
+        user_id=current_user.id, file_path=file_path,
+        exif_latitude=exif.get("latitude"), exif_longitude=exif.get("longitude"),
+        exif_place_name=exif.get("place_name"),
+        visual_candidates=result["visual_candidates"],
+        mismatch=result["mismatch"], mismatch_distance_km=result["mismatch_distance_km"],
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return record
+
+@app.post("/geolocate/{geolocation_id}/verify", response_model=schemas.GeolocationCheckOut)
+def verify_geolocation_endpoint(geolocation_id: int, db: Session = Depends(get_db),
+                                 current_user: models.User = Depends(auth.get_current_user)):
+    """The paid, explicitly-triggered second step: fetches real Street
+    View/satellite imagery at this check's own visual candidates and asks
+    Claude's vision to compare them against the originally uploaded photo.
+    Capped at STREETVIEW_VERIFY_DAILY_LIMIT/day — the one part of this
+    feature that costs real money per call, unlike the free base check."""
+    record = db.query(models.GeolocationCheck).filter(
+        models.GeolocationCheck.id == geolocation_id, models.GeolocationCheck.user_id == current_user.id,
+    ).first()
+    if not record:
+        raise HTTPException(status_code=404, detail="Geolocation check not found")
+
+    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    today_count = db.query(models.GeolocationCheck).filter(
+        models.GeolocationCheck.user_id == current_user.id,
+        models.GeolocationCheck.verified_at.isnot(None),
+        models.GeolocationCheck.verified_at >= today_start,
+    ).count()
+    if today_count >= STREETVIEW_VERIFY_DAILY_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail=f"You've reached today's limit of {STREETVIEW_VERIFY_DAILY_LIMIT} Street View verifications. Try again tomorrow.",
+        )
+
+    if not record.visual_candidates:
+        raise HTTPException(status_code=400, detail="This check has no visual candidates to verify against.")
+
+    result = geolocation.verify_candidates_with_claude(record.file_path, record.visual_candidates)
+    record.verification_verdict = result["verdict"]
+    record.verification_matched_index = result["matched_candidate_index"]
+    record.verification_explanation = result["explanation"]
+    record.verification_comparisons = result["comparisons"]
+    record.verified_at = datetime.utcnow()
+    db.commit()
+    db.refresh(record)
+    return record
+
+@app.get("/geolocations/recent", response_model=list[schemas.GeolocationCheckOut])
+def recent_geolocations(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
+    """Feeds the Geolocation page's "Your recent checks" list, same
+    pattern as /fact-checks/recent."""
+    return (
+        db.query(models.GeolocationCheck)
+        .filter(models.GeolocationCheck.user_id == current_user.id)
+        .order_by(models.GeolocationCheck.created_at.desc())
+        .all()
+    )
 
 @app.get("/my-uploads", response_model=list[schemas.UploadOut])
 def get_my_uploads(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
@@ -2039,7 +2113,8 @@ def get_my_uploads(db: Session = Depends(get_db), current_user: models.User = De
 def get_my_stats(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
     uploads = db.query(models.Upload).filter(models.Upload.user_id == current_user.id).all()
     fact_checks = db.query(models.FactCheck).filter(models.FactCheck.user_id == current_user.id).all()
-    return compute_user_stats(current_user, uploads, fact_checks)
+    geolocations = db.query(models.GeolocationCheck).filter(models.GeolocationCheck.user_id == current_user.id).all()
+    return compute_user_stats(current_user, uploads, fact_checks, geolocations)
 
 @app.get("/my-uploads/{upload_id}/report")
 def download_report(upload_id: int, db: Session = Depends(get_db),

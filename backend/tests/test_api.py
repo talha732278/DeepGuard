@@ -1382,6 +1382,32 @@ def test_compute_user_stats_handles_zero_fact_checks():
     assert stats["fact_checks_today"] == 0
 
 
+def test_compute_user_stats_includes_geolocation_breakdown():
+    user = type("U", (), {"email": "e", "username": "u", "created_at": datetime.utcnow()})()
+    today = datetime.utcnow()
+    yesterday = today - timedelta(days=1)
+    geolocations = [
+        type("G", (), {"mismatch": True, "verified_at": today})(),
+        type("G", (), {"mismatch": False, "verified_at": today})(),
+        type("G", (), {"mismatch": False, "verified_at": yesterday})(),
+        type("G", (), {"mismatch": False, "verified_at": None})(),  # never verified
+    ]
+    stats = main.compute_user_stats(user, [], [], geolocations)
+
+    assert stats["geolocations_total"] == 4
+    assert stats["geolocation_mismatches"] == 1
+    assert stats["verifications_today"] == 2  # only today's verified rows
+    assert stats["verifications_daily_limit"] == main.STREETVIEW_VERIFY_DAILY_LIMIT
+
+
+def test_compute_user_stats_handles_zero_geolocations():
+    user = type("U", (), {"email": "e", "username": "u", "created_at": datetime.utcnow()})()
+    stats = main.compute_user_stats(user, [], [])
+    assert stats["geolocations_total"] == 0
+    assert stats["geolocation_mismatches"] == 0
+    assert stats["verifications_today"] == 0
+
+
 def test_get_my_stats_includes_fact_check_fields(monkeypatch):
     _, headers = _signup_and_login("factstats")
     monkeypatch.setattr(main.fact_check, "run_fact_check", lambda claim, image_path=None: {
@@ -2943,23 +2969,309 @@ def test_geolocate_endpoint_combines_exif_and_visual_estimate(monkeypatch, tmp_p
 
     assert resp.status_code == 200, resp.text
     data = resp.json()
+    assert data["id"] is not None
     assert data["exif"]["place_name"] == "Lahore, Pakistan"
     assert len(data["visual_candidates"]) == 1
     assert data["mismatch"] is False
     assert data["mismatch_distance_km"] == 1.5
+    assert data["verification_verdict"] is None  # not verified yet
 
 
-def test_geolocate_endpoint_deletes_the_uploaded_file_afterwards(monkeypatch):
-    """Stateless feature: nothing is persisted, so the uploaded file must
-    not linger in uploads/ the way every other analysis endpoint's does."""
-    _, headers = _signup_and_login("geostateless")
+def test_geolocate_endpoint_persists_the_uploaded_file(monkeypatch):
+    """Unlike the feature's first (deliberately stateless) cut, every
+    check now gets a real DB row and keeps its file on disk — matching
+    every other analysis endpoint, and needed so /geolocate/{id}/verify
+    can look the file back up without a second upload."""
+    _, headers = _signup_and_login("geopersist")
     monkeypatch.setattr(main.geolocation, "analyze_geolocation", lambda image_path, exif_gps=None: {
         "exif": None, "visual_candidates": [], "mismatch": False, "mismatch_distance_km": None,
     })
 
     with open(SAMPLE_IMAGE, "rb") as f:
         resp = client.post("/geolocate", headers=headers,
-                            files={"file": ("geo_stateless_test.jpg", f, "image/jpeg")})
+                            files={"file": ("geo_persist_test.jpg", f, "image/jpeg")})
     assert resp.status_code == 200, resp.text
-    saved_path = os.path.join(main.UPLOAD_DIR, "geo_stateless_test.jpg")
-    assert not os.path.exists(saved_path)
+    saved_path = os.path.join(main.UPLOAD_DIR, "geo_persist_test.jpg")
+    assert os.path.exists(saved_path)
+
+
+def test_geolocate_endpoint_appears_in_recent_geolocations(monkeypatch):
+    _, headers = _signup_and_login("georecent")
+    monkeypatch.setattr(main.geolocation, "analyze_geolocation", lambda image_path, exif_gps=None: {
+        "exif": {"latitude": 1.0, "longitude": 2.0, "place_name": "Nowhere"},
+        "visual_candidates": [], "mismatch": False, "mismatch_distance_km": None,
+    })
+    with open(SAMPLE_IMAGE, "rb") as f:
+        resp = client.post("/geolocate", headers=headers,
+                            files={"file": ("geo_recent_test.jpg", f, "image/jpeg")})
+    created_id = resp.json()["id"]
+
+    resp = client.get("/geolocations/recent", headers=headers)
+    assert resp.status_code == 200, resp.text
+    ids = [g["id"] for g in resp.json()]
+    assert created_id in ids
+
+
+def test_recent_geolocations_only_lists_this_users_checks(monkeypatch):
+    _, headers_a = _signup_and_login("geoownera")
+    monkeypatch.setattr(main.geolocation, "analyze_geolocation", lambda image_path, exif_gps=None: {
+        "exif": None, "visual_candidates": [], "mismatch": False, "mismatch_distance_km": None,
+    })
+    with open(SAMPLE_IMAGE, "rb") as f:
+        client.post("/geolocate", headers=headers_a, files={"file": ("geo_owner_a.jpg", f, "image/jpeg")})
+
+    _, headers_b = _signup_and_login("geoownerb")
+    resp = client.get("/geolocations/recent", headers=headers_b)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == []
+
+
+def test_verify_geolocation_endpoint_updates_the_record(monkeypatch):
+    _, headers = _signup_and_login("geoverify")
+    monkeypatch.setattr(main.geolocation, "analyze_geolocation", lambda image_path, exif_gps=None: {
+        "exif": None,
+        "visual_candidates": [{"latitude": 1.0, "longitude": 2.0, "probability": 0.5, "place_name": "Nowhere"}],
+        "mismatch": False, "mismatch_distance_km": None,
+    })
+    with open(SAMPLE_IMAGE, "rb") as f:
+        resp = client.post("/geolocate", headers=headers, files={"file": ("geo_verify_test.jpg", f, "image/jpeg")})
+    geo_id = resp.json()["id"]
+
+    def _fake_verify(image_path, candidates):
+        return {
+            "verdict": "MATCH", "matched_candidate_index": 0, "explanation": "The building matches.",
+            "comparisons": [{"candidate_index": 0, "image_source": "street_view", "image_base64": "abc"}],
+        }
+    monkeypatch.setattr(main.geolocation, "verify_candidates_with_claude", _fake_verify)
+
+    resp = client.post(f"/geolocate/{geo_id}/verify", headers=headers)
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["verification_verdict"] == "MATCH"
+    assert data["verification_matched_index"] == 0
+    assert data["verification_explanation"] == "The building matches."
+    assert data["verification_comparisons"][0]["image_source"] == "street_view"
+    assert data["verified_at"] is not None
+
+
+def test_verify_geolocation_endpoint_rejects_another_users_check(monkeypatch):
+    _, headers_a = _signup_and_login("geoverifyownera")
+    monkeypatch.setattr(main.geolocation, "analyze_geolocation", lambda image_path, exif_gps=None: {
+        "exif": None,
+        "visual_candidates": [{"latitude": 1.0, "longitude": 2.0, "probability": 0.5, "place_name": "Nowhere"}],
+        "mismatch": False, "mismatch_distance_km": None,
+    })
+    with open(SAMPLE_IMAGE, "rb") as f:
+        resp = client.post("/geolocate", headers=headers_a, files={"file": ("geo_verify_owner_a.jpg", f, "image/jpeg")})
+    geo_id = resp.json()["id"]
+
+    _, headers_b = _signup_and_login("geoverifyintruder")
+    resp = client.post(f"/geolocate/{geo_id}/verify", headers=headers_b)
+    assert resp.status_code == 404
+
+
+def test_verify_geolocation_endpoint_rejects_when_no_visual_candidates(monkeypatch):
+    _, headers = _signup_and_login("geoverifynocand")
+    monkeypatch.setattr(main.geolocation, "analyze_geolocation", lambda image_path, exif_gps=None: {
+        "exif": {"latitude": 1.0, "longitude": 2.0, "place_name": "Nowhere"},
+        "visual_candidates": [], "mismatch": False, "mismatch_distance_km": None,
+    })
+    with open(SAMPLE_IMAGE, "rb") as f:
+        resp = client.post("/geolocate", headers=headers, files={"file": ("geo_verify_nocand.jpg", f, "image/jpeg")})
+    geo_id = resp.json()["id"]
+
+    resp = client.post(f"/geolocate/{geo_id}/verify", headers=headers)
+    assert resp.status_code == 400
+
+
+def test_verify_geolocation_endpoint_enforces_the_daily_cap(monkeypatch):
+    _, headers = _signup_and_login("geoverifycap")
+    monkeypatch.setattr(main.geolocation, "analyze_geolocation", lambda image_path, exif_gps=None: {
+        "exif": None,
+        "visual_candidates": [{"latitude": 1.0, "longitude": 2.0, "probability": 0.5, "place_name": "Nowhere"}],
+        "mismatch": False, "mismatch_distance_km": None,
+    })
+    monkeypatch.setattr(main.geolocation, "verify_candidates_with_claude", lambda image_path, candidates: {
+        "verdict": "UNCERTAIN", "matched_candidate_index": None, "explanation": "e", "comparisons": [],
+    })
+    monkeypatch.setattr(main, "STREETVIEW_VERIFY_DAILY_LIMIT", 2)
+
+    geo_ids = []
+    for i in range(3):
+        with open(SAMPLE_IMAGE, "rb") as f:
+            resp = client.post("/geolocate", headers=headers, files={"file": (f"geo_verify_cap_{i}.jpg", f, "image/jpeg")})
+        geo_ids.append(resp.json()["id"])
+
+    for geo_id in geo_ids[:2]:
+        resp = client.post(f"/geolocate/{geo_id}/verify", headers=headers)
+        assert resp.status_code == 200, resp.text
+
+    resp = client.post(f"/geolocate/{geo_ids[2]}/verify", headers=headers)
+    assert resp.status_code == 429
+
+
+# ---------- Street View verification (geolocation.verify_candidates_with_claude) ----------
+
+def _tiny_jpeg_bytes():
+    buf = io.BytesIO()
+    Image.new("RGB", (10, 10), color=(50, 100, 150)).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+_SAMPLE_CANDIDATES = [
+    {"latitude": 1.0, "longitude": 2.0, "probability": 0.5, "place_name": "A"},
+    {"latitude": 3.0, "longitude": 4.0, "probability": 0.3, "place_name": "B"},
+]
+
+
+def test_verify_candidates_with_claude_dev_mode_without_google_key(monkeypatch, tmp_path):
+    monkeypatch.setattr(geolocation, "GOOGLE_MAPS_API_KEY", None)
+    monkeypatch.setattr(geolocation, "ANTHROPIC_API_KEY", "fake-key-for-test")
+    img_path = tmp_path / "x.jpg"
+    img_path.write_bytes(_tiny_jpeg_bytes())
+    result = geolocation.verify_candidates_with_claude(str(img_path), _SAMPLE_CANDIDATES)
+    assert result["verdict"] == "UNCERTAIN"
+    assert result["matched_candidate_index"] is None
+    assert result["comparisons"] == []
+    assert "DEV MODE" in result["explanation"]
+
+
+def test_street_view_covers_returns_true_on_ok_status(monkeypatch):
+    monkeypatch.setattr(geolocation, "GOOGLE_MAPS_API_KEY", "fake-key-for-test")
+
+    class _FakeResponse:
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return json.dumps({"status": "OK"}).encode()
+
+    monkeypatch.setattr(geolocation.urllib_request, "urlopen", lambda url, timeout=10: _FakeResponse())
+    assert geolocation._street_view_covers(1.0, 2.0) is True
+
+
+def test_street_view_covers_returns_false_on_zero_results(monkeypatch):
+    monkeypatch.setattr(geolocation, "GOOGLE_MAPS_API_KEY", "fake-key-for-test")
+
+    class _FakeResponse:
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return json.dumps({"status": "ZERO_RESULTS"}).encode()
+
+    monkeypatch.setattr(geolocation.urllib_request, "urlopen", lambda url, timeout=10: _FakeResponse())
+    assert geolocation._street_view_covers(1.0, 2.0) is False
+
+
+def test_street_view_covers_degrades_to_false_on_request_failure(monkeypatch):
+    monkeypatch.setattr(geolocation, "GOOGLE_MAPS_API_KEY", "fake-key-for-test")
+
+    def _raise(url, timeout=10):
+        raise urllib_error.URLError("boom")
+    monkeypatch.setattr(geolocation.urllib_request, "urlopen", _raise)
+    assert geolocation._street_view_covers(1.0, 2.0) is False
+
+
+def test_fetch_image_degrades_to_none_on_request_failure(monkeypatch):
+    def _raise(url, timeout=10):
+        raise urllib_error.URLError("boom")
+    monkeypatch.setattr(geolocation.urllib_request, "urlopen", _raise)
+    assert geolocation._fetch_image("https://example.com", {"a": "b"}) is None
+
+
+def test_verify_candidates_with_claude_fetches_images_and_reports_match(monkeypatch, tmp_path):
+    monkeypatch.setattr(geolocation, "GOOGLE_MAPS_API_KEY", "fake-key-for-test")
+    monkeypatch.setattr(geolocation, "ANTHROPIC_API_KEY", "fake-key-for-test")
+    # Alternate coverage so both the street_view and satellite fetch paths are exercised.
+    monkeypatch.setattr(geolocation, "_street_view_covers", lambda lat, lon: lat == 1.0)
+    monkeypatch.setattr(geolocation, "_fetch_street_view_image", lambda lat, lon: _tiny_jpeg_bytes())
+    monkeypatch.setattr(geolocation, "_fetch_satellite_image", lambda lat, lon: _tiny_jpeg_bytes())
+
+    fake_client = _FakeAnthropicClient({
+        "verdict": "MATCH", "matched_candidate_index": 0, "explanation": "The storefront sign matches exactly.",
+    })
+    monkeypatch.setattr(geolocation, "_get_anthropic_client", lambda: fake_client)
+
+    img_path = tmp_path / "original.jpg"
+    img_path.write_bytes(_tiny_jpeg_bytes())
+    result = geolocation.verify_candidates_with_claude(str(img_path), _SAMPLE_CANDIDATES)
+
+    assert result["verdict"] == "MATCH"
+    assert result["matched_candidate_index"] == 0
+    assert result["explanation"] == "The storefront sign matches exactly."
+    assert len(result["comparisons"]) == 2
+    assert result["comparisons"][0]["image_source"] == "street_view"
+    assert result["comparisons"][1]["image_source"] == "satellite"
+    assert all(c["image_base64"] for c in result["comparisons"])
+
+
+def test_verify_candidates_with_claude_limits_to_max_verify_candidates(monkeypatch, tmp_path):
+    monkeypatch.setattr(geolocation, "GOOGLE_MAPS_API_KEY", "fake-key-for-test")
+    monkeypatch.setattr(geolocation, "ANTHROPIC_API_KEY", "fake-key-for-test")
+    monkeypatch.setattr(geolocation, "_street_view_covers", lambda lat, lon: True)
+    monkeypatch.setattr(geolocation, "_fetch_street_view_image", lambda lat, lon: _tiny_jpeg_bytes())
+
+    fake_client = _FakeAnthropicClient({
+        "verdict": "NO_MATCH", "matched_candidate_index": -1, "explanation": "None of these match.",
+    })
+    monkeypatch.setattr(geolocation, "_get_anthropic_client", lambda: fake_client)
+
+    five_candidates = _SAMPLE_CANDIDATES + [
+        {"latitude": 5.0, "longitude": 6.0, "probability": 0.1, "place_name": "C"},
+        {"latitude": 7.0, "longitude": 8.0, "probability": 0.05, "place_name": "D"},
+        {"latitude": 9.0, "longitude": 10.0, "probability": 0.02, "place_name": "E"},
+    ]
+    img_path = tmp_path / "original.jpg"
+    img_path.write_bytes(_tiny_jpeg_bytes())
+    result = geolocation.verify_candidates_with_claude(str(img_path), five_candidates)
+
+    assert len(result["comparisons"]) == geolocation.MAX_VERIFY_CANDIDATES
+    assert result["matched_candidate_index"] is None  # NO_MATCH, never surfaces an index
+
+
+def test_verify_candidates_with_claude_handles_unavailable_imagery(monkeypatch, tmp_path):
+    monkeypatch.setattr(geolocation, "GOOGLE_MAPS_API_KEY", "fake-key-for-test")
+    monkeypatch.setattr(geolocation, "ANTHROPIC_API_KEY", "fake-key-for-test")
+    monkeypatch.setattr(geolocation, "_street_view_covers", lambda lat, lon: False)
+    monkeypatch.setattr(geolocation, "_fetch_satellite_image", lambda lat, lon: None)  # no imagery at all
+
+    fake_client = _FakeAnthropicClient({
+        "verdict": "UNCERTAIN", "matched_candidate_index": -1, "explanation": "No imagery was available to compare.",
+    })
+    monkeypatch.setattr(geolocation, "_get_anthropic_client", lambda: fake_client)
+
+    img_path = tmp_path / "original.jpg"
+    img_path.write_bytes(_tiny_jpeg_bytes())
+    result = geolocation.verify_candidates_with_claude(str(img_path), _SAMPLE_CANDIDATES)
+
+    assert result["comparisons"][0]["image_source"] == "unavailable"
+    assert result["comparisons"][0]["image_base64"] is None
+
+
+def test_verify_candidates_with_claude_falls_back_on_api_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(geolocation, "GOOGLE_MAPS_API_KEY", "fake-key-for-test")
+    monkeypatch.setattr(geolocation, "ANTHROPIC_API_KEY", "fake-key-for-test")
+    monkeypatch.setattr(geolocation, "_street_view_covers", lambda lat, lon: True)
+    monkeypatch.setattr(geolocation, "_fetch_street_view_image", lambda lat, lon: _tiny_jpeg_bytes())
+
+    class _RaisingMessagesAPI:
+        def create(self, **kwargs):
+            raise RuntimeError("simulated API failure")
+
+    class _RaisingClient:
+        messages = _RaisingMessagesAPI()
+
+    monkeypatch.setattr(geolocation, "_get_anthropic_client", lambda: _RaisingClient())
+
+    img_path = tmp_path / "original.jpg"
+    img_path.write_bytes(_tiny_jpeg_bytes())
+    result = geolocation.verify_candidates_with_claude(str(img_path), _SAMPLE_CANDIDATES)
+
+    assert result["verdict"] == "UNCERTAIN"
+    assert result["matched_candidate_index"] is None
+    # Comparisons (the real fetched images) are still returned even though
+    # the Claude call itself failed -- the fetch work isn't wasted.
+    assert len(result["comparisons"]) == 2

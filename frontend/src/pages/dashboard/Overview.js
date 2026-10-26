@@ -70,9 +70,13 @@ function Overview() {
           <div className="profile-stat-value">{stats.fact_checks_today}/{stats.fact_checks_daily_limit}</div>
           <div className="profile-stat-label">Fact-checks today</div>
         </div>
+        <div className="profile-stat">
+          <div className="profile-stat-value">{stats.verifications_today}/{stats.verifications_daily_limit}</div>
+          <div className="profile-stat-label">Street View verifications today</div>
+        </div>
       </div>
 
-      {(stats.total_scans > 0 || stats.fact_checks_total > 0) && (
+      {(stats.total_scans > 0 || stats.fact_checks_total > 0 || stats.geolocations_total > 0) && (
         <div className="profile-breakdown">
           {stats.images_checked > 0 && (
             <div className="profile-breakdown-row">
@@ -111,6 +115,17 @@ function Overview() {
                 {Object.entries(stats.verdict_breakdown.fact_check).map(([v, c]) => (
                   <span key={v} className={`badge ${badgeClass(v)}`}>{v} {c}</span>
                 ))}
+              </span>
+            </div>
+          )}
+          {stats.geolocations_total > 0 && (
+            <div className="profile-breakdown-row">
+              <span className="profile-breakdown-label">Geolocations</span>
+              <span className="profile-breakdown-values">
+                <span className="badge real">{stats.geolocations_total - stats.geolocation_mismatches} consistent</span>
+                {stats.geolocation_mismatches > 0 && (
+                  <span className="badge fake">{stats.geolocation_mismatches} mismatch{stats.geolocation_mismatches !== 1 ? 'es' : ''}</span>
+                )}
               </span>
             </div>
           )}

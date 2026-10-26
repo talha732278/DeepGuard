@@ -70,6 +70,12 @@ export const geolocate = (file) => {
   return axios.post(`${API_URL}/geolocate`, formData, authHeader());
 };
 
+export const verifyGeolocation = (geolocationId) =>
+  axios.post(`${API_URL}/geolocate/${geolocationId}/verify`, null, authHeader());
+
+export const getRecentGeolocations = () =>
+  axios.get(`${API_URL}/geolocations/recent`, authHeader());
+
 // Pull FastAPI's error detail out of a failed request, falling back to a
 // generic message — used so real backend errors (invalid file, wrong
 // category, etc.) reach the user instead of a silent/generic failure.

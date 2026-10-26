@@ -791,15 +791,9 @@ stale/overly conservative rather than a real incompatibility. Also added
 (OpenStreetMap's free service, no API key, 1 req/sec rate limit respected
 via `geopy`'s own `RateLimiter`).
 
-**Explicitly out of scope for this build:**
-- **No persistence.** Unlike every other analysis endpoint, `/geolocate`
-  writes nothing to the database and the uploaded file is deleted
-  immediately after processing — no "recent geolocations" history exists or
-  is planned.
-- **No Google Maps Platform dependency.** The interactive map uses Leaflet
-  + OpenStreetMap tiles (free, no API key); "Open in Google Street View" is
-  a plain deep-link (`google.com/maps?layer=c&cbll=...`), not an embedded
-  Street View Static API call, so it costs nothing and needs no key either.
+The interactive map itself still uses Leaflet + OpenStreetMap tiles (free,
+no API key) — the free base check (EXIF + GeoCLIP) has no Google Maps
+Platform dependency at all.
 
 Tested with GeoCLIP monkeypatched to a fake model double (no real 17s
 inference needed to run the suite) covering: EXIF-only (model unavailable),
@@ -809,6 +803,77 @@ Also live-verified end-to-end via a real uploaded JPEG with synthetic EXIF
 GPS tags: real GeoCLIP inference, real Nominatim reverse-geocoding, and a
 correctly-flagged mismatch all confirmed working against the actually
 running backend, not just the mocked test suite.
+
+### Street View verification — a second, explicitly-triggered paid step (2026-10-26)
+
+The base check above never looks at real-world imagery — GeoCLIP's top
+candidates are a blind nearest-neighbor guess. A "Verify with Street View"
+button (not automatic — see the cost reasoning below) fetches real
+Street View/satellite photos at GeoCLIP's own top-3 candidates and asks
+Claude Haiku 4.5's vision to visually compare them against the uploaded
+photo, the same architectural pattern `findpiclocation.com`'s paid "Deep
+Search" tier uses and conceptually the same agentic-tool-use shape as this
+project's own fact-checking assistant, just pointed at Google Maps imagery
+instead of Brave Search.
+
+**Real Google Maps Platform pricing (verified against
+`developers.google.com/maps/billing-and-pricing/pricing`, not the many
+SEO-blog cost pages that surfaced first in search — those were cross-checked
+against the primary source rather than trusted directly):** Street View
+Static images $7.00/1,000 after a 10,000/month free quota; Maps Static
+(satellite) images $2.00/1,000 after the same free quota; the Street View
+**metadata/coverage check is free and unlimited** — called first, so a
+candidate with no real Street View coverage falls back to a satellite image
+instead of silently paying for a blank placeholder.
+
+**Real cost per verification run:** up to 3 image fetches (worst case all
+Street View) ≈ $0.021, plus one Claude Haiku 4.5 vision call (original
+photo + up to 3 comparison images) ≈ $0.0075 → **~$0.03/run**, roughly 2-3x
+a fact-check. Capped at `STREETVIEW_VERIFY_DAILY_LIMIT = 10`/user/day,
+mirroring `FACT_CHECK_DAILY_LIMIT`'s exact pattern — bounding worst-case
+single-account cost to ~$0.30/day regardless of traffic. At this project's
+actual (FYP) traffic scale, real spend is expected to stay at $0 — the
+10,000/month free Street View quota alone covers roughly 3,300 verification
+runs before any money is spent.
+
+**Design decision: explicit button, not automatic.** Considered three
+options (always-on, confidence-gated auto-escalation, explicit button) and
+chose the explicit button — it's the only one that guarantees the base
+check stays free regardless of traffic, matches this app's established
+pattern of gating costly LLM calls behind explicit user action + a daily
+cap (fact-checking's own `FACT_CHECK_DAILY_LIMIT`), and matches
+`findpiclocation.com`'s own real product structure (free tier vs. a
+separately-triggered paid "Deep Search").
+
+**No fabricated numeric confidence** — the verdict is a flat `MATCH` /
+`NO_MATCH` / `UNCERTAIN` plus a plain-language explanation, the exact same
+decision already made for the fact-checking assistant and for the same
+reason: an LLM's self-reported confidence number would be fake precision
+sitting next to this app's actually-calibrated CNN confidences.
+
+**Reversed the base check's original "stateless" design.** The first cut of
+this feature deliberately wrote nothing to the database. Building real
+history (so a user can review past checks, and so the verification cap
+above has something durable to count) meant reversing that: `/geolocate` now
+persists a `GeolocationCheck` row (EXIF result, visual candidates, mismatch
+flag) and keeps the uploaded file on disk, matching every other analysis
+endpoint instead of being the one exception. `/geolocate/{id}/verify` looks
+the file back up by id rather than requiring a second upload. A "Your
+recent checks" list (mirroring fact-check's own recent-checks list) and a
+dashboard Overview stats row/tile (`Geolocations` verdict-style row +
+"X/10 Street View verifications today" tile, mirroring the Fact Checks
+row) complete the parity with how fact-checking is integrated into the
+rest of the dashboard.
+
+Tested with Street View/satellite fetches and the Claude vision call all
+monkeypatched to test doubles (no real per-request billing or 17s GeoCLIP
+inference needed to run the suite) covering: missing API key(s) (DEV MODE
+fallback), the free coverage-check gating Street View vs. satellite fetch,
+the 3-candidate cap, unavailable imagery at a candidate, a Claude API
+failure (degrades to UNCERTAIN, but the already-fetched comparison images
+are still returned rather than wasted), endpoint ownership (404 for another
+user's check), the daily cap (429 past the limit), and the stats
+aggregation additions.
 
 ## Compression-robustness evaluation (2026-09-22)
 

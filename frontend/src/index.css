@@ -2388,25 +2388,25 @@ tr:hover td { background: var(--panel2); }
   font-style: italic;
 }
 
-.recent-fact-checks {
+.recent-fact-checks, .recent-checks-list {
   margin-top: 26px;
   padding-top: 20px;
   border-top: 1.5px solid var(--line);
 }
 
-.recent-fact-checks h3 {
+.recent-fact-checks h3, .recent-checks-list h3 {
   font: 700 13px/1 var(--sans);
   color: var(--ink);
   margin-bottom: 12px;
 }
 
-.recent-fact-checks ul {
+.recent-fact-checks ul, .recent-checks-list ul {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.recent-fact-check-row {
+.recent-fact-check-row, .recent-check-row {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -2414,9 +2414,9 @@ tr:hover td { background: var(--panel2); }
   border-bottom: 1px solid var(--line);
 }
 
-.recent-fact-check-row:last-child { border-bottom: none; }
+.recent-fact-check-row:last-child, .recent-check-row:last-child { border-bottom: none; }
 
-.recent-fact-check-claim {
+.recent-fact-check-claim, .recent-check-label {
   color: var(--ink);
   font-size: 0.85rem;
   font-weight: 500;
@@ -2519,4 +2519,64 @@ tr:hover td { background: var(--panel2); }
 .geo-streetview-link:hover {
   border-color: var(--pink);
   color: var(--pink);
+}
+
+.geo-candidate-row.geo-candidate-matched {
+  background: rgba(61, 220, 132, 0.08);
+  border-radius: var(--radius-sm);
+  padding-left: 8px;
+  padding-right: 8px;
+  margin: 0 -8px;
+}
+
+.geo-verify-btn {
+  margin-top: 16px;
+}
+
+.geo-verification {
+  margin-top: 16px;
+}
+
+.geo-comparison-gallery {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.geo-comparison-item {
+  flex: 1;
+  min-width: 140px;
+  max-width: 220px;
+}
+
+.geo-comparison-item img {
+  width: 100%;
+  aspect-ratio: 8 / 5;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--line-bright);
+  display: block;
+}
+
+.geo-comparison-unavailable {
+  width: 100%;
+  aspect-ratio: 8 / 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  border: 1.5px dashed var(--line-bright);
+  color: var(--ink-dim);
+  font: 500 11.5px/1.3 var(--sans);
+  text-align: center;
+  padding: 8px;
+}
+
+.geo-comparison-label {
+  display: block;
+  margin-top: 6px;
+  font: 600 11px/1.3 var(--sans);
+  color: var(--ink-dim);
+  text-align: center;
 }

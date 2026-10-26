@@ -124,3 +124,27 @@ test('renders fact-check verdict badges when checks exist', async () => {
   expect(screen.getByText('SUPPORTED 1')).toBeInTheDocument();
   expect(screen.getByText('UNCLEAR 1')).toBeInTheDocument();
 });
+
+test('shows the daily Street View verification usage counter', async () => {
+  getMyStats.mockResolvedValue({ data: { ...emptyStats, verifications_today: 2, verifications_daily_limit: 10 } });
+  renderWithProviders(<Overview />);
+  expect(await screen.findByText('2/10')).toBeInTheDocument();
+  expect(screen.getByText(/street view verifications today/i)).toBeInTheDocument();
+});
+
+test('shows the Geolocations row only when at least one exists', async () => {
+  getMyStats.mockResolvedValue({ data: { ...emptyStats, geolocations_total: 0 } });
+  renderWithProviders(<Overview />);
+  await screen.findByText(/street view verifications today/i);
+  expect(screen.queryByText('Geolocations')).not.toBeInTheDocument();
+});
+
+test('renders geolocation consistent/mismatch badges when checks exist', async () => {
+  getMyStats.mockResolvedValue({
+    data: { ...emptyStats, geolocations_total: 5, geolocation_mismatches: 2 },
+  });
+  renderWithProviders(<Overview />);
+  expect(await screen.findByText('Geolocations')).toBeInTheDocument();
+  expect(screen.getByText('3 consistent')).toBeInTheDocument();
+  expect(screen.getByText('2 mismatches')).toBeInTheDocument();
+});

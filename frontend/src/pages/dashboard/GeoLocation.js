@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { MapContainer, TileLayer, CircleMarker, Popup } from 'react-leaflet';
-import { UploadCloud, MapPin, TriangleAlert, CircleCheck } from 'lucide-react';
+import { UploadCloud, MapPin, TriangleAlert, CircleCheck, HelpCircle } from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
-import { geolocate, getErrorMessage } from '../../api';
+import { geolocate, verifyGeolocation, getRecentGeolocations, getErrorMessage } from '../../api';
 
 const WORLD_CENTER = [20, 0];
 
@@ -23,12 +23,24 @@ function pickMapView(geoResult) {
   return { center: WORLD_CENTER, zoom: 2 };
 }
 
+function verificationBannerClass(verdict) {
+  if (verdict === 'MATCH') return 'geo-status-ok';
+  if (verdict === 'NO_MATCH') return 'geo-status-warn';
+  return 'geo-status-neutral';
+}
+
 function GeoLocation() {
   const [file, setFile] = useState(null);
   const [fileName, setFileName] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
+  const [recent, setRecent] = useState([]);
+
+  useEffect(() => {
+    getRecentGeolocations().then((res) => setRecent(res.data)).catch(() => {});
+  }, []);
 
   const handleFileChange = (e) => {
     const f = e.target.files[0] || null;
@@ -45,10 +57,26 @@ function GeoLocation() {
     try {
       const res = await geolocate(file);
       setResult(res.data);
+      setRecent((prev) => [res.data, ...prev]);
     } catch (err) {
       setError(getErrorMessage(err, 'Could not locate this image. Please try again.'));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const onVerify = async () => {
+    if (!result) return;
+    setError('');
+    setVerifying(true);
+    try {
+      const res = await verifyGeolocation(result.id);
+      setResult(res.data);
+      setRecent((prev) => prev.map((g) => (g.id === res.data.id ? res.data : g)));
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not verify this location. Please try again.'));
+    } finally {
+      setVerifying(false);
     }
   };
 
@@ -131,11 +159,15 @@ function GeoLocation() {
                 <CircleMarker
                   key={i}
                   center={[c.latitude, c.longitude]}
-                  radius={i === 0 ? 9 : 6}
-                  pathOptions={{ color: '#ff90e8', fillColor: '#ff90e8', fillOpacity: i === 0 ? 0.85 : 0.5 }}
+                  radius={i === result.verification_matched_index ? 11 : i === 0 ? 9 : 6}
+                  pathOptions={{
+                    color: i === result.verification_matched_index ? '#3ddc84' : '#ff90e8',
+                    fillColor: i === result.verification_matched_index ? '#3ddc84' : '#ff90e8',
+                    fillOpacity: i === 0 || i === result.verification_matched_index ? 0.85 : 0.5,
+                  }}
                 >
                   <Popup>
-                    <strong>Visual estimate #{i + 1}</strong>
+                    <strong>Visual estimate #{i + 1}{i === result.verification_matched_index ? ' — Street View confirmed' : ''}</strong>
                     <br />
                     {c.place_name || `${c.latitude}, ${c.longitude}`}
                   </Popup>
@@ -149,7 +181,7 @@ function GeoLocation() {
               <h3>Visual location estimates</h3>
               <ul>
                 {result.visual_candidates.map((c, i) => (
-                  <li key={i} className="geo-candidate-row">
+                  <li key={i} className={`geo-candidate-row ${i === result.verification_matched_index ? 'geo-candidate-matched' : ''}`}>
                     <span className="geo-candidate-rank">#{i + 1}</span>
                     <span className="geo-candidate-place">
                       {c.place_name || `${c.latitude.toFixed(4)}, ${c.longitude.toFixed(4)}`}
@@ -166,8 +198,53 @@ function GeoLocation() {
                   </li>
                 ))}
               </ul>
+
+              {!result.verification_verdict ? (
+                <button className="btn analyze-btn geo-verify-btn" onClick={onVerify} disabled={verifying}>
+                  {verifying ? 'Comparing with real street-level imagery…' : 'Verify with Street View'}
+                </button>
+              ) : (
+                <div className="geo-verification">
+                  <div className={`geo-status-banner ${verificationBannerClass(result.verification_verdict)}`}>
+                    {result.verification_verdict === 'MATCH' ? <CircleCheck size={18} /> : result.verification_verdict === 'NO_MATCH' ? <TriangleAlert size={18} /> : <HelpCircle size={18} />}
+                    {result.verification_explanation || `Verdict: ${result.verification_verdict}`}
+                  </div>
+                  {result.verification_comparisons && result.verification_comparisons.length > 0 && (
+                    <div className="geo-comparison-gallery">
+                      {result.verification_comparisons.map((c) => (
+                        <div key={c.candidate_index} className="geo-comparison-item">
+                          {c.image_base64 ? (
+                            <img src={`data:image/jpeg;base64,${c.image_base64}`} alt={`Candidate ${c.candidate_index + 1} (${c.image_source})`} />
+                          ) : (
+                            <div className="geo-comparison-unavailable">No imagery available</div>
+                          )}
+                          <span className="geo-comparison-label">
+                            Candidate #{c.candidate_index + 1} ({c.image_source === 'street_view' ? 'Street View' : c.image_source === 'satellite' ? 'Satellite' : 'unavailable'})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
+        </div>
+      )}
+
+      {recent.length > 0 && (
+        <div className="recent-checks-list">
+          <h3>Your recent checks</h3>
+          <ul>
+            {recent.map((g) => (
+              <li key={g.id} className="recent-check-row">
+                <span className={`badge ${g.mismatch ? 'fake' : 'real'}`}>{g.mismatch ? 'MISMATCH' : g.exif ? 'CONFIRMED' : 'ESTIMATED'}</span>
+                <span className="recent-check-label">
+                  {g.exif?.place_name || g.visual_candidates?.[0]?.place_name || 'Unknown location'}
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </motion.div>

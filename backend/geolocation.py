@@ -7,7 +7,26 @@ API key, but its 1 req/sec rate limit must be respected.
 GeoCLIP always runs, even when EXIF GPS is already present — that's what
 lets a mismatch between the claimed and visual location be detected at
 all; an EXIF-only shortcut would never notice a swapped/faked EXIF tag.
+
+Street View verification (verify_candidates_with_claude) is a separate,
+explicitly-triggered, paid second step: real Street View/satellite photos
+at GeoCLIP's own top candidates, visually compared against the uploaded
+photo by Claude's vision, rather than trusting GeoCLIP's blind nearest-
+neighbor guess alone. Real Google Maps Platform pricing (verified against
+developers.google.com/maps/billing-and-pricing/pricing, not guessed):
+Street View Static images $7/1,000 after a 10,000/month free quota,
+satellite (Maps Static) images $2/1,000 after the same free quota, and the
+Street View metadata/coverage check is free and unlimited — checked first
+so a location with no Street View coverage falls back to satellite instead
+of silently paying for a blank/placeholder image.
 """
+import base64
+import io
+import json
+import os
+from urllib import request as urllib_request, parse as urllib_parse
+
+from PIL import Image
 from geopy.distance import geodesic
 from geopy.extra.rate_limiter import RateLimiter
 from geopy.geocoders import Nominatim
@@ -91,3 +110,180 @@ def analyze_geolocation(image_path: str, exif_gps: dict | None = None) -> dict:
         "mismatch": mismatch,
         "mismatch_distance_km": mismatch_distance_km,
     }
+
+
+GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY")
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
+
+STREETVIEW_METADATA_URL = "https://maps.googleapis.com/maps/api/streetview/metadata"
+STREETVIEW_IMAGE_URL = "https://maps.googleapis.com/maps/api/streetview"
+STATICMAP_URL = "https://maps.googleapis.com/maps/api/staticmap"
+MAX_VERIFY_CANDIDATES = 3  # cost control — see the module docstring for the real per-image pricing
+
+
+def _street_view_covers(lat: float, lon: float) -> bool:
+    """Free, unlimited metadata check — confirms a real Street View
+    panorama exists near this point before anything pays to fetch the
+    actual image. Degrades to False (falls back to satellite) on any
+    failure rather than raising."""
+    query = urllib_parse.urlencode({"location": f"{lat},{lon}", "key": GOOGLE_MAPS_API_KEY})
+    try:
+        with urllib_request.urlopen(f"{STREETVIEW_METADATA_URL}?{query}", timeout=10) as resp:
+            data = json.loads(resp.read())
+    except (OSError, ValueError) as e:
+        print(f"WARNING: Street View metadata check failed: {e}")
+        return False
+    return data.get("status") == "OK"
+
+
+def _fetch_image(url: str, params: dict) -> bytes | None:
+    """Shared GET-and-return-raw-bytes helper for the two paid Google Maps
+    image endpoints. Never raises: any failure (including a non-image
+    error response) degrades to None, so one bad fetch just drops that
+    candidate from the comparison instead of failing the whole request."""
+    query = urllib_parse.urlencode(params)
+    try:
+        with urllib_request.urlopen(f"{url}?{query}", timeout=10) as resp:
+            return resp.read()
+    except OSError as e:
+        print(f"WARNING: image fetch from {url} failed: {e}")
+        return None
+
+
+def _fetch_street_view_image(lat: float, lon: float) -> bytes | None:
+    return _fetch_image(STREETVIEW_IMAGE_URL, {
+        "size": "640x400", "location": f"{lat},{lon}", "key": GOOGLE_MAPS_API_KEY,
+    })
+
+
+def _fetch_satellite_image(lat: float, lon: float) -> bytes | None:
+    return _fetch_image(STATICMAP_URL, {
+        "center": f"{lat},{lon}", "zoom": "18", "size": "640x400",
+        "maptype": "satellite", "key": GOOGLE_MAPS_API_KEY,
+    })
+
+
+def _image_bytes_to_b64_jpeg(raw: bytes) -> str:
+    """Normalizes through PIL so the declared media_type always matches
+    the actual bytes, same reasoning as fact_check.py's image handling."""
+    with Image.open(io.BytesIO(raw)) as img:
+        img = img.convert("RGB")
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=85)
+        return base64.standard_b64encode(buf.getvalue()).decode("utf-8")
+
+
+def _get_anthropic_client():
+    """Thin, monkeypatchable seam — mirrors fact_check.py's own seam so
+    tests replace this instead of the whole anthropic module."""
+    import anthropic
+    return anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+
+
+CLAUDE_MODEL = "claude-haiku-4-5"
+
+VERIFY_LOCATION_TOOL = {
+    "name": "report_location_verification",
+    "description": (
+        "Report whether any of the provided comparison images (real Street View or satellite "
+        "photos at candidate coordinates) visually match the originally uploaded photo."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "verdict": {"type": "string", "enum": ["MATCH", "NO_MATCH", "UNCERTAIN"]},
+            "matched_candidate_index": {
+                "type": "integer",
+                "description": "0-based index into the candidates list of the one that matches, or -1 if verdict is not MATCH.",
+            },
+            "explanation": {
+                "type": "string",
+                "description": "One or two sentences citing the specific visual details compared.",
+            },
+        },
+        "required": ["verdict", "matched_candidate_index", "explanation"],
+        "additionalProperties": False,
+    },
+    "strict": True,
+}
+
+_VERIFY_UNAVAILABLE_FALLBACK = {"verdict": "UNCERTAIN", "matched_candidate_index": None, "explanation": None}
+
+
+def verify_candidates_with_claude(original_image_path: str, candidates: list[dict]) -> dict:
+    """Fetches real Street View/satellite imagery at up to the top
+    MAX_VERIFY_CANDIDATES GeoCLIP candidates and asks Claude's vision to
+    visually compare them against the originally uploaded photo. Never
+    raises: a missing API key or any request/model failure degrades to an
+    honest UNCERTAIN with an explanation, matching fact_check.py's
+    established degrade-gracefully pattern for this app's other external-
+    API feature."""
+    if not GOOGLE_MAPS_API_KEY or not ANTHROPIC_API_KEY:
+        missing = "GOOGLE_MAPS_API_KEY/ANTHROPIC_API_KEY"
+        print(f"DEV MODE: {missing} not set — would have verified {len(candidates)} candidate(s) via Street View.")
+        return {**_VERIFY_UNAVAILABLE_FALLBACK, "explanation": "DEV MODE: Street View verification is not configured.", "comparisons": []}
+
+    comparisons = []
+    for i, candidate in enumerate(candidates[:MAX_VERIFY_CANDIDATES]):
+        lat, lon = candidate["latitude"], candidate["longitude"]
+        if _street_view_covers(lat, lon):
+            image_source, raw = "street_view", _fetch_street_view_image(lat, lon)
+        else:
+            image_source, raw = "satellite", _fetch_satellite_image(lat, lon)
+        if raw is None:
+            comparisons.append({"candidate_index": i, "image_source": "unavailable", "image_base64": None})
+        else:
+            comparisons.append({"candidate_index": i, "image_source": image_source, "image_base64": _image_bytes_to_b64_jpeg(raw)})
+
+    content = []
+    try:
+        with Image.open(original_image_path) as img:
+            img = img.convert("RGB")
+            if max(img.size) > 1568:
+                img.thumbnail((1568, 1568))
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=85)
+            original_b64 = base64.standard_b64encode(buf.getvalue()).decode("utf-8")
+        content.append({"type": "text", "text": "Original uploaded photo:"})
+        content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": original_b64}})
+    except Exception as e:
+        print(f"WARNING: could not load the original image for verification: {e}")
+        return {**_VERIFY_UNAVAILABLE_FALLBACK, "explanation": "The original photo could not be re-read for verification.", "comparisons": comparisons}
+
+    for c in comparisons:
+        label = f"Candidate {c['candidate_index']}: "
+        if c["image_base64"] is None:
+            content.append({"type": "text", "text": label + "no imagery available at this location."})
+        else:
+            content.append({"type": "text", "text": label + ("a real Street View photo" if c["image_source"] == "street_view" else "a real satellite photo")})
+            content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": c["image_base64"]}})
+
+    content.append({
+        "type": "text",
+        "text": "Based only on these images, call report_location_verification with your verdict.",
+    })
+
+    try:
+        client = _get_anthropic_client()
+        response = client.messages.create(
+            model=CLAUDE_MODEL,
+            max_tokens=512,
+            tools=[VERIFY_LOCATION_TOOL],
+            tool_choice={"type": "tool", "name": "report_location_verification"},
+            messages=[{"role": "user", "content": content}],
+        )
+    except Exception as e:
+        print(f"WARNING: Street View verification Claude call failed: {e}")
+        return {**_VERIFY_UNAVAILABLE_FALLBACK, "explanation": "The verification could not be completed. Please try again.", "comparisons": comparisons}
+
+    for block in response.content:
+        if block.type == "tool_use":
+            verdict = block.input["verdict"]
+            matched_index = block.input["matched_candidate_index"]
+            return {
+                "verdict": verdict,
+                "matched_candidate_index": matched_index if verdict == "MATCH" and matched_index is not None and matched_index >= 0 else None,
+                "explanation": block.input["explanation"],
+                "comparisons": comparisons,
+            }
+    return {**_VERIFY_UNAVAILABLE_FALLBACK, "explanation": "The verification could not be completed. Please try again.", "comparisons": comparisons}
