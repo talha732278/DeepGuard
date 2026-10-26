@@ -15,11 +15,7 @@
 torch==2.13.0+cpu
 torchvision==0.28.0+cpu
 numpy==2.4.6
-# Bumped from 11.3.0 to satisfy geoclip's own Pillow>=13.0.0,<14 pin below.
-# moviepy's own metadata says it wants <12.0, but that's stale/overly
-# conservative -- verified empirically (full backend suite incl. every
-# moviepy-touching test, 178 passed/3 skipped) before bumping, not assumed.
-Pillow==13.0.0
+Pillow==11.3.0
 grad-cam==1.5.7
 
 # opencv-python-headless, not opencv-python: this server has no GUI/display
@@ -65,7 +61,18 @@ imageio-ffmpeg==0.6.0
 # extract_image_metadata) for the standalone Geolocation page. geopy +
 # Nominatim turn raw lat/lon into a human-readable place name — no API key,
 # but respect its 1 req/sec rate limit.
-geoclip==1.3.0
+#
+# Pinned to 1.2.3, NOT the newer 1.3.0: 1.3.0 (released 2026-10-25) tightened
+# its own Pillow pin to >=13.0.0,<14, which cannot coexist with moviepy
+# 2.2.1's hard Pillow<12.0 pin above -- `pip install -r requirements.txt`
+# fails with ResolutionImpossible on a genuinely fresh install (caught on
+# the Contabo VM's real deploy, not in local dev, since the local venv had
+# already been incrementally mutated rather than freshly resolved). 1.2.3's
+# looser Pillow<13,>=9.0 overlaps cleanly with moviepy's range at 11.3.0 --
+# confirmed via PyPI's own published metadata for both packages, and the
+# 1.3.0 changelog is a Pillow security-pin bump only, not a model/API
+# change, so 1.2.3's actual GeoCLIP()/predict() behavior is unaffected.
+geoclip==1.2.3
 geopy==2.5.0
 
 # Face-identity verification for per-person deepfake/face-swap tracking

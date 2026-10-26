@@ -780,16 +780,38 @@ visually ambiguous image) crosses it. Not a trained/calibrated threshold
 (no ground-truth mismatch dataset exists to calibrate against) — a
 reasoned starting point, disclosed as such rather than presented as tuned.
 
-**New production dependency, flagged explicitly:** `geoclip==1.3.0`
-required bumping `Pillow` from `11.3.0` to `13.0.0` (`geoclip` pins
-`Pillow>=13.0.0,<14`); `moviepy==2.2.1`'s own metadata separately claims
-`Pillow<12.0`, but this was verified empirically before overriding it — the
-full backend suite (every moviepy-dependent test included, covering the
-M4A-transcode path) passes unchanged under Pillow 13, so moviepy's pin is
-stale/overly conservative rather than a real incompatibility. Also added
-`geopy==2.5.0` for reverse geocoding (place names) via Nominatim
-(OpenStreetMap's free service, no API key, 1 req/sec rate limit respected
-via `geopy`'s own `RateLimiter`).
+**New production dependency: `geoclip==1.2.3`**, plus `geopy==2.5.0` for
+reverse geocoding (place names) via Nominatim (OpenStreetMap's free
+service, no API key, 1 req/sec rate limit respected via `geopy`'s own
+`RateLimiter`).
+
+**Correction, 2026-10-26 (caught during the first real Contabo deploy, not
+in local dev):** this section originally pinned `geoclip==1.3.0` and bumped
+`Pillow` from `11.3.0` to `13.0.0` to satisfy it, with a claim that this was
+"verified empirically" against `moviepy==2.2.1`'s separate `Pillow<12.0`
+pin. That verification was real but insufficiently rigorous: it ran the
+test suite against an **already-installed, incrementally-mutated local
+venv**, never against a genuinely fresh `pip install -r requirements.txt`
+— which is exactly what `deploy/deploy.sh` does on a real server, and
+exactly where this broke. `Pillow==13.0.0` and `moviepy==2.2.1`'s pin
+cannot coexist at all (`>=13.0.0,<14` vs. `<12.0` — disjoint ranges, not an
+overly-conservative pin); pip's resolver was correct to refuse it, and no
+single Pillow version could have satisfied both. The actual fix: `geoclip`
+only tightened its Pillow requirement to `>=13.0.0,<14` in 1.3.0 (released
+2026-10-25, a security-motivated pin bump for TIFF/PDF decoding, not a
+model/API change); one version back, `geoclip==1.2.3` requires
+`Pillow<13,>=9.0`, which overlaps cleanly with moviepy's range — so
+`Pillow` is back at its original `11.3.0`, no bump needed at all. Verified
+properly this time: a clean `pip install --dry-run -r requirements.txt`
+resolves with no conflicts, a real (non-dry-run) install succeeded, GeoCLIP
+still loads correctly under 1.2.3 (reused its already-cached weights,
+confirming the model itself is unchanged between versions), and the full
+208-test backend suite passes against the actually-corrected environment.
+**Lesson for next time:** "verified empirically" needs to mean a fresh
+resolve, not a test run against a venv that got to its current state
+through a series of individual `pip install` commands — the two can
+silently diverge, and only the fresh resolve is what production actually
+does.
 
 The interactive map itself still uses Leaflet + OpenStreetMap tiles (free,
 no API key) — the free base check (EXIF + GeoCLIP) has no Google Maps
