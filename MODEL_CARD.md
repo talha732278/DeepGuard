@@ -851,6 +851,23 @@ decision already made for the fact-checking assistant and for the same
 reason: an LLM's self-reported confidence number would be fake precision
 sitting next to this app's actually-calibrated CNN confidences.
 
+**Prompt refined against real OSINT geolocation-verification practice
+(2026-10-26).** Researched how professional open-source verification
+actually works (argosatlas.com's published methodology, cross-checked
+against the general photo-geolocation literature) before changing
+anything, rather than guessing at better wording. The real standard: a
+match needs at least two independent, specific, corroborating details
+(e.g. a building's shape *and* a legible sign), never one vague
+resemblance, specifically to guard against "urban twins" — generically
+similar-looking places (common chain-store architecture, typical
+vegetation, standard road markings) that aren't actually the same
+location. `VERIFY_LOCATION_TOOL`'s tool description and the prompt text
+sent to Claude were both tightened to state this explicitly and instruct
+`UNCERTAIN` over a confident `MATCH` when evidence is thin or generic —
+no new fields, no schema change, same `MATCH`/`NO_MATCH`/`UNCERTAIN`
+verdict shape, just a stricter evidentiary bar baked into the existing
+prompt.
+
 **Reversed the base check's original "stateless" design.** The first cut of
 this feature deliberately wrote nothing to the database. Building real
 history (so a user can review past checks, and so the verification cap

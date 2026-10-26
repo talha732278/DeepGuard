@@ -186,7 +186,14 @@ VERIFY_LOCATION_TOOL = {
     "name": "report_location_verification",
     "description": (
         "Report whether any of the provided comparison images (real Street View or satellite "
-        "photos at candidate coordinates) visually match the originally uploaded photo."
+        "photos at candidate coordinates) visually match the originally uploaded photo. Apply "
+        "real geolocation-verification standards, not a casual visual impression: MATCH requires "
+        "at least two independent, specific, corroborating details (e.g. a building's distinctive "
+        "shape AND a legible sign, not 'similar architecture'); a single generic resemblance is "
+        "never enough. Many places share generic features — common chain-store architecture, "
+        "similar vegetation, typical road markings, repeated building styles — that can look alike "
+        "without being the same location ('urban twins'); a confident wrong MATCH is worse than an "
+        "honest UNCERTAIN."
     ),
     "input_schema": {
         "type": "object",
@@ -198,7 +205,12 @@ VERIFY_LOCATION_TOOL = {
             },
             "explanation": {
                 "type": "string",
-                "description": "One or two sentences citing the specific visual details compared.",
+                "description": (
+                    "One or two sentences. For MATCH, name the at least two specific corroborating "
+                    "details that align (never a single generic resemblance). For NO_MATCH or "
+                    "UNCERTAIN, say what's missing, inconsistent, or why the evidence is too thin/"
+                    "generic to be confident."
+                ),
             },
         },
         "required": ["verdict", "matched_candidate_index", "explanation"],
@@ -260,7 +272,16 @@ def verify_candidates_with_claude(original_image_path: str, candidates: list[dic
 
     content.append({
         "type": "text",
-        "text": "Based only on these images, call report_location_verification with your verdict.",
+        "text": (
+            "Compare the original photo against each candidate carefully, looking for specific, "
+            "independent details — not an overall impression of similarity. Only report MATCH when "
+            "at least two such details corroborate each other (e.g. a building's shape AND a "
+            "legible sign, not just \"similar architecture\"). Watch for 'urban twins': generic "
+            "chain-store fronts, common building styles, typical vegetation, or standard road "
+            "markings can make unrelated places look alike. When the evidence is thin, generic, or "
+            "based on a single feature, report UNCERTAIN rather than MATCH. Based only on these "
+            "images, call report_location_verification with your verdict."
+        ),
     })
 
     try:
