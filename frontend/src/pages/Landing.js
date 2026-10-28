@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -12,7 +13,9 @@ import {
   CircleCheck,
   XCircle,
   Minus,
+  MapPin,
 } from 'lucide-react';
+import InteractiveGlobe from '../components/InteractiveGlobe';
 import ThemeToggle from '../components/ThemeToggle';
 
 const fadeUp = {
@@ -49,6 +52,17 @@ const STATUS = {
   unknown: { Icon: Minus, className: 'cmp-unknown', note: 'Not verified' },
 };
 
+// Illustrative only -- not real stored analyses. Real coordinates (so the
+// globe places them correctly), explicitly labeled "Example" in the UI so
+// this never reads as a fabricated real result.
+const GLOBE_EXAMPLE_MARKERS = [
+  { id: 'lahore', lat: 31.5204, lon: 74.3587, place: 'Lahore, Pakistan', note: 'EXIF GPS confirmed the visual estimate' },
+  { id: 'paris', lat: 48.8566, lon: 2.3522, place: 'Paris, France', note: 'Visual estimate only — no EXIF present' },
+  { id: 'nyc', lat: 40.7128, lon: -74.0060, place: 'New York, USA', note: 'Street View verification matched' },
+  { id: 'tokyo', lat: 35.6762, lon: 139.6503, place: 'Tokyo, Japan', note: 'Visual estimate only — no EXIF present' },
+  { id: 'capetown', lat: -33.9249, lon: 18.4241, place: 'Cape Town, South Africa', note: 'EXIF GPS confirmed the visual estimate' },
+];
+
 function ComparisonCell({ value, highlight }) {
   const { Icon, className, note } = STATUS[value];
   return (
@@ -60,6 +74,8 @@ function ComparisonCell({ value, highlight }) {
 }
 
 function Landing({ isLoggedIn }) {
+  const [activeMarker, setActiveMarker] = useState(GLOBE_EXAMPLE_MARKERS[0]);
+
   return (
     <div className="landing-page">
       <motion.nav
@@ -178,6 +194,42 @@ function Landing({ isLoggedIn }) {
               <h3>AI-Generated Video</h3>
               <p>Identify footage produced by generative video models rather than captured by a real camera.</p>
             </motion.div>
+          </div>
+        </div>
+      </motion.section>
+
+      <motion.section
+        className="geo-showcase-section"
+        initial={{ opacity: 0, y: 24 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.15 }}
+        transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+      >
+        <div className="wrap geo-showcase-wrap">
+          <div className="geo-showcase-copy">
+            <div className="kick">Geolocation</div>
+            <h2>Where was this actually taken?</h2>
+            <p>
+              Combines the photo's embedded GPS data with a visual AI estimate, cross-checked
+              against real Street View imagery when they disagree. Drag the globe, or click a pin
+              for an example.
+            </p>
+            {activeMarker && (
+              <div className="geo-showcase-card">
+                <div className="geo-showcase-card-label">
+                  <MapPin size={14} /> Example result
+                </div>
+                <div className="geo-showcase-card-place">{activeMarker.place}</div>
+                <div className="geo-showcase-card-note">{activeMarker.note}</div>
+              </div>
+            )}
+          </div>
+          <div className="geo-showcase-globe">
+            <InteractiveGlobe
+              markers={GLOBE_EXAMPLE_MARKERS}
+              activeMarker={activeMarker}
+              onSelectMarker={setActiveMarker}
+            />
           </div>
         </div>
       </motion.section>
