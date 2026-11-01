@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { login, resendVerification, getErrorMessage } from '../api';
+import PasswordInput from '../components/PasswordInput';
 
 function Login({ onLogin }) {
   const [email, setEmail] = useState('');
@@ -56,7 +57,7 @@ function Login({ onLogin }) {
         {resendStatus && <div className="error-message">{resendStatus}</div>}
         <form onSubmit={handleSubmit}>
           <input type="email" placeholder="Email" value={email} onChange={e => setEmail(e.target.value)} required />
-          <input type="password" placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} required />
+          <PasswordInput placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} required />
           <button type="submit">Log In</button>
         </form>
         <p className="switch-link"><Link to="/forgot-password">Forgot your password?</Link></p>

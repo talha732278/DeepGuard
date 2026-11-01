@@ -2673,6 +2673,55 @@ thead .cmp-us-col {
   padding: 8px;
 }
 
+.password-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  /* Flex items don't margin-collapse, so the input's own margin-bottom
+     (set by .auth-card input) would otherwise be included INSIDE this
+     wrapper's height, making it taller than the input and pushing the
+     centered toggle icon down. Move that spacing out here instead. */
+  margin-bottom: 14px;
+}
+
+.password-field input {
+  padding-right: 42px;
+  flex: 1;
+  margin-bottom: 0 !important;
+}
+
+/* Overrides the shared .btn/.auth-card button pink-button styling -- this
+   is an icon-only reveal toggle, not an action button -- with !important
+   since it's reused inside multiple ambient button contexts (auth forms,
+   the user-menu change-password form) that each style bare <button>s. */
+.password-field button.password-toggle {
+  all: unset;
+  position: absolute !important;
+  top: 50% !important;
+  right: 4px !important;
+  transform: translateY(-50%) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: var(--radius-sm) !important;
+  background: none !important;
+  color: var(--ink-dim) !important;
+  cursor: pointer !important;
+  box-shadow: none !important;
+}
+
+.password-field button.password-toggle:hover {
+  color: var(--ink) !important;
+  background: none !important;
+  transform: translateY(-50%) !important;
+  box-shadow: none !important;
+}
+
 .geo-comparison-label {
   display: block;
   margin-top: 6px;

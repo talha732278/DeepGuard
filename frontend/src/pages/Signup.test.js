@@ -30,6 +30,15 @@ test('renders email, username and password fields with a submit button', () => {
   expect(screen.getByRole('button', { name: /sign up/i })).toBeInTheDocument();
 });
 
+test('the password field has a show/hide toggle', () => {
+  renderSignup();
+  const passwordInput = screen.getByPlaceholderText('Password');
+  expect(passwordInput).toHaveAttribute('type', 'password');
+
+  fireEvent.click(screen.getByRole('button', { name: /show password/i }));
+  expect(passwordInput).toHaveAttribute('type', 'text');
+});
+
 test('disables Sign Up until the password satisfies every strength rule, showing green checks as each one passes', () => {
   renderSignup();
   const submitBtn = screen.getByRole('button', { name: /sign up/i });

@@ -3,6 +3,7 @@ import { useSearchParams, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { resetPassword, getErrorMessage } from '../api';
 import PasswordChecklist from '../components/PasswordChecklist';
+import PasswordInput from '../components/PasswordInput';
 import { isPasswordStrong } from '../utils/passwordRules';
 
 function ResetPassword() {
@@ -66,13 +67,13 @@ function ResetPassword() {
           </>
         ) : (
           <form onSubmit={handleSubmit}>
-            <input
-              type="password" placeholder="New password" value={newPassword}
+            <PasswordInput
+              placeholder="New password" value={newPassword}
               onChange={e => setNewPassword(e.target.value)} required
             />
             <PasswordChecklist password={newPassword} />
-            <input
-              type="password" placeholder="Confirm new password" value={confirmNewPassword}
+            <PasswordInput
+              placeholder="Confirm new password" value={confirmNewPassword}
               onChange={e => setConfirmNewPassword(e.target.value)} required
             />
             <button type="submit" disabled={loading || !isPasswordStrong(newPassword)}>{loading ? 'Resetting…' : 'Reset password'}</button>

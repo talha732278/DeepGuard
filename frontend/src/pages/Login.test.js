@@ -29,6 +29,15 @@ test('renders email and password fields with a submit button', () => {
   expect(screen.getByRole('button', { name: /log in/i })).toBeInTheDocument();
 });
 
+test('the password field has a show/hide toggle', () => {
+  renderLogin();
+  const passwordInput = screen.getByPlaceholderText('Password');
+  expect(passwordInput).toHaveAttribute('type', 'password');
+
+  fireEvent.click(screen.getByRole('button', { name: /show password/i }));
+  expect(passwordInput).toHaveAttribute('type', 'text');
+});
+
 test('links to the forgot-password page', () => {
   renderLogin();
   expect(screen.getByRole('link', { name: /forgot your password/i })).toHaveAttribute('href', '/forgot-password');
