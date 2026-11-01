@@ -2,14 +2,6 @@ import { render, screen } from '@testing-library/react';
 import App from './App';
 import { badgeClass } from './utils/dashboardHelpers';
 
-// three/@react-three/fiber ship source Jest/CRA's babel preset can't
-// transform (see Landing.test.js) -- stub the component since App.js
-// transitively renders Landing.js on the "/" route.
-jest.mock('./components/InteractiveGlobe', () => ({
-  __esModule: true,
-  default: () => <div data-testid="interactive-globe" />,
-}));
-
 // App renders BrowserRouter internally; jsdom's default test URL is
 // http://localhost/, so this exercises the "/" (Landing) route.
 test('renders the landing page with the DeepGuard brand and hero heading', () => {
