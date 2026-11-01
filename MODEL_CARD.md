@@ -701,15 +701,15 @@ snippets, optional image, and a short structured response) runs **~$0.01**.
 At 100 checks/day (~3,000/month) that's roughly $24/month; at 1,000
 checks/day (~30,000/month), roughly $286/month.
 
-**Daily cap:** a hard `FACT_CHECK_DAILY_LIMIT = 10` per user (UTC calendar
-day), checked before any external call is made — the request that would
-create an 11th check today is rejected with HTTP 429. This bounds worst-case
-single-account cost to ~$0.10/day regardless of traffic elsewhere, and is the
-same constant read by both the `/fact-check` endpoint's cap check and
-`compute_user_stats`, so it's never duplicated as a magic number. The
-existing "Your Profile" stats card gained a 4th verdict-badge row ("Fact
-Checks") and an "X/10 fact-checks today" tile, following the exact pattern
-already used for the Images/Deepfake/AI-Generated-Video rows.
+**Metering and safety ceiling:** each fact-check costs 2 credits (see
+`backend/billing.py`), which is what pays for the external calls. Separately, a
+hard per-user `FACT_CHECK_DAILY_LIMIT = 100` (UTC calendar day) is checked
+before any external call is made and rejects the 101st request with HTTP
+429. It is a safety ceiling against a stolen login or a runaway script, not
+a product limit: normal use never reaches it, and it is deliberately not
+shown in the UI or the stats API. The existing "Your Profile" stats card
+gained a 4th verdict-badge row ("Fact Checks"), following the exact
+pattern already used for the Images/Deepfake/AI-Generated-Video rows.
 
 **Explicitly out of scope for this build:**
 - **No self-service confirmation/review step.** Matches this app's existing
@@ -851,9 +851,10 @@ instead of silently paying for a blank placeholder.
 **Real cost per verification run:** up to 3 image fetches (worst case all
 Street View) ≈ $0.021, plus one Claude Haiku 4.5 vision call (original
 photo + up to 3 comparison images) ≈ $0.0075 → **~$0.03/run**, roughly 2-3x
-a fact-check. Capped at `STREETVIEW_VERIFY_DAILY_LIMIT = 10`/user/day,
-mirroring `FACT_CHECK_DAILY_LIMIT`'s exact pattern — bounding worst-case
-single-account cost to ~$0.30/day regardless of traffic. At this project's
+a fact-check. Costs 2 credits per run, and is also bounded by a per-user
+`STREETVIEW_VERIFY_DAILY_LIMIT = 100`/day safety ceiling (same pattern and
+purpose as `FACT_CHECK_DAILY_LIMIT`: stop a runaway script, not meter normal
+use) so a bug can't burn through Google's shared free quota. At this project's
 actual (FYP) traffic scale, real spend is expected to stay at $0 — the
 10,000/month free Street View quota alone covers roughly 3,300 verification
 runs before any money is spent.
@@ -913,6 +914,126 @@ failure (degrades to UNCERTAIN, but the already-fetched comparison images
 are still returned rather than wasted), endpoint ownership (404 for another
 user's check), the daily cap (429 past the limit), and the stats
 aggregation additions.
+
+## Plans, credits, payments and team workspaces (2026-11-01)
+
+Not a model: this section records the commercial layer added around the
+detectors, because it changes what a user can see of a model's output and
+because several of its design choices came from real failures found while
+testing. No detection model, threshold or evaluation number changed.
+
+**Credits.** Every check costs credits: image 1, audio 1, video 3, fact-check
+2, geolocation 1, Street View verification 2 (weighted by what each check
+really costs to run). A new account gets 3 free credits, once, for life. The
+balance is never a stored counter: it is the sum of an append-only ledger
+(`credit_transactions`), split into three buckets spent in a fixed order,
+free first, then plan credits, then paid top-ups, so credits that cost real
+money are used last. A charge takes a row lock (Postgres), is refunded
+automatically if the check raises for any reason (bad file, model
+unavailable, unexpected 500), and refuses with HTTP 402 when the balance
+cannot cover it.
+
+**Plans (USD).** Starter $10/month (50 credits), Pro $29/month (200), Team
+$99/month (1000, five seats). Annual billing is ten times the monthly price.
+Unused plan credits roll over up to twice the monthly allotment; credits
+above that cap are never removed, they just stop accumulating. Top-up packs
+(20 credits $5, 60 credits $13, 150 credits $30) never expire and cost at
+least the Starter rate per credit, so subscribing is always the cheaper
+route. Annual plans are paid once but credits arrive monthly, granted lazily
+when the balance is next read (no scheduler to run or to fail).
+
+**What each plan unlocks.** A free account gets the verdict, confidence and
+a short explanation for every check, nothing else. The supporting evidence
+(heatmaps and frame timeline, EXIF/video metadata, C2PA, file fingerprint),
+the PDF report with QR verification, the verification certificate,
+geolocation and the fact-check assistant come with Starter; Street View
+verification needs Pro; Team has Pro's features. Buying credits alone never
+unlocks any of this. Access follows the account's *current* plan each time a
+result is read: upgrading unlocks earlier results, cancelling locks them
+again, `past_due` keeps access while the card is retried.
+
+**Locked data is removed on the server, not hidden in the browser.** The
+blurred panels in the UI are decorative placeholders; the response for a free
+account does not contain the withheld values at all (checked against the raw
+response in the live test). Which sections are locked depends only on the
+media type, never on what a particular file contains, so the lock cannot be
+used to infer whether a file has EXIF or C2PA data. Endpoints that are plan
+features refuse with 403 *before* any credit is charged.
+
+**Security finding fixed on the way.** Heatmaps and uploaded originals were
+served from a public static folder, so anyone who guessed a filename could
+read any user's upload and bypass the paywall. The folder is no longer
+public; images are served through short-lived (2 hour) HMAC-signed links,
+and unsigned, tampered, expired or path-traversal requests are refused.
+Separately, uploads used to be saved under the client's filename, so two
+users uploading `photo.jpg` overwrote each other's file and heatmap; stored
+names now carry a random prefix.
+
+**Payments.** Stripe (test mode so far) via one module, `payments.py`, which
+is the only code that imports the SDK. Prices are created inline at checkout
+from a server-side catalogue; nothing price-related is accepted from the
+browser. Webhooks are signature-verified and idempotent (each event id is
+recorded; a replay does nothing), a top-up's paid amount is checked against
+the catalogue before credits are granted, and only the first invoice and real
+renewals grant plan credits (mid-cycle proration invoices do not). Changing
+plan: upgrades apply at once with a prorated charge and top the plan bucket
+up to the new allotment (to the allotment, not by a fixed difference, so
+switching down and up cannot mint credits); downgrades are scheduled for the
+end of the paid period with a Stripe subscription schedule and change nothing
+until then; cancelling keeps the plan until the period ends.
+
+**Problems found only by running against real Stripe** (unit tests with
+hand-written payloads had not found any of them):
+1. Stripe does not guarantee event order. `invoice.paid` arrived before
+   `checkout.session.completed`, so the first handler found no local
+   subscription, ignored the invoice and recorded the event as processed; the
+   customer paid and got nothing. Fixed: the invoice handler now builds the
+   subscription from Stripe's own metadata, and the later checkout event
+   cannot knock an active plan back to "incomplete".
+2. Checkout creates its inline product as inactive, and Stripe refuses to
+   move a subscription onto an inactive product. Plan changes now create an
+   active product first.
+3. The first upgrade granted "the difference in monthly credits" each time,
+   so downgrade/upgrade loops minted credits. Replaced by the top-up-to-
+   allotment rule above.
+4. The API version in use replaced `iterations` with `duration` on schedule
+   phases; the earlier request failed with `unknown parameter`.
+5. The billing portal saved Stripe Link as the default payment method, which
+   the page reported as "no payment method on file". The page now describes
+   cards, Link, bank accounts and other types, and Checkout is limited to
+   cards.
+6. A React development double-run of an effect sent a one-time team
+   invitation token twice; the second request showed a false error after a
+   successful join.
+
+**Team workspaces.** The owner buys Team, creates a workspace and invites up
+to four people by email (a hashed, single-use, seven-day token tied to the
+invited address). Everyone shares one credit pool: the owner's ledger, with
+each charge recording who spent it. The owner is the only admin: they remove
+members, set an optional monthly credit limit per member (0 means none may be
+spent), and see everyone's history. Members get Team's features while the
+owner's Team plan is active; if it lapses they fall back to their own free
+account and nothing is deleted. A member is shown only their own remaining
+allowance (or "Team credits" when they have no limit), never the pool size or
+its buckets, and the API response does not contain them. Limits are enforced
+before the pool is touched and refunds net out of usage.
+
+**Deliberately not built / not verified.**
+- Real-money (live mode) payments have not been run; everything above was
+  exercised in a Stripe sandbox with test cards.
+- The Dec 1 style renewal (including a scheduled downgrade taking effect) is
+  covered by unit tests with Stripe-shaped payloads, not by a Stripe test
+  clock.
+- Team is a flat price, not per seat; there is no API access on any plan.
+- Plan credits are not clawed back on a refund or chargeback.
+- Competitor comparison (rollover, credit policies) was not researched, so
+  the pricing page makes no competitor claims.
+
+**Tests.** Roughly 155 new backend tests (ledger, plans and webhooks, gating,
+account/billing, teams) and about 115 new or changed frontend tests. On the
+development machine the only backend failures are the 11 tests that need the
+`sample_data/` images (identical on the untouched main branch), and 59 skip
+for want of model checkpoints.
 
 ## Compression-robustness evaluation (2026-09-22)
 
