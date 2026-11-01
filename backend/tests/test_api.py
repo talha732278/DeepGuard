@@ -4,6 +4,7 @@ are integration tests that prove the backend actually runs real ResNet18 /
 GRU inference end-to-end, not a stub. They use an isolated test database and
 upload directory (see conftest.py), so they never touch real user data.
 """
+import glob
 import hashlib
 import io
 import math
@@ -2762,7 +2763,11 @@ def test_fact_check_embedded_reuses_an_existing_video_uploads_extracted_frame(mo
         )
     assert upload_resp.status_code == 200, upload_resp.text
     upload_id = upload_resp.json()["id"]
-    original_path = os.path.join(main.UPLOAD_DIR, "fact_check_video_src.mp4")
+    # Saved under a random u<hex>_ prefix (see main._stored_name) so two
+    # uploads of the same filename never collide -- match by suffix.
+    matches = glob.glob(os.path.join(main.UPLOAD_DIR, "*_fact_check_video_src.mp4"))
+    assert len(matches) == 1
+    original_path = matches[0]
     assert os.path.exists(original_path)
 
     captured = {}
@@ -2845,9 +2850,12 @@ def test_fact_check_with_fresh_image_upload(monkeypatch):
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["verdict"] == "UNCLEAR"
-    saved_path = os.path.join(main.UPLOAD_DIR, "fresh_fact_check.jpg")
-    assert captured["image_path"] == saved_path  # used directly, not a derived copy
-    assert os.path.exists(saved_path)  # kept, exactly like the upload_id sub-path
+    # Saved under a random u<hex>_ prefix (see main._stored_name) -- match
+    # by suffix rather than the exact pre-fix filename.
+    assert captured["image_path"] is not None
+    assert os.path.dirname(captured["image_path"]) == main.UPLOAD_DIR
+    assert os.path.basename(captured["image_path"]).endswith("_fresh_fact_check.jpg")
+    assert os.path.exists(captured["image_path"])  # kept, exactly like the upload_id sub-path
 
 
 @pytest.mark.skipif(not os.path.exists(DEEPFAKE_VIDEO), reason="sample video not present on this machine")
@@ -2872,11 +2880,14 @@ def test_fact_check_with_fresh_video_upload_extracts_frame_and_deletes_original(
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["verdict"] == "UNCLEAR"
-    original_path = os.path.join(main.UPLOAD_DIR, "fresh_fact_check_video.mp4")
-    assert not os.path.exists(original_path)  # the leak fix: original video is gone
-    frame_path = os.path.join(main.UPLOAD_DIR, "factcheck_frame_fresh_fact_check_video.mp4.jpg")
-    assert captured["image_path"] == frame_path  # the extracted frame, not the deleted video
-    assert os.path.exists(frame_path)  # kept instead of the original
+    # Saved/extracted names carry a random u<hex>_ prefix (see
+    # main._stored_name) -- match by suffix. The ".mp4" (no ".jpg") suffix
+    # pattern below can't accidentally match the extracted ".mp4.jpg" frame.
+    assert not glob.glob(os.path.join(main.UPLOAD_DIR, "*_fresh_fact_check_video.mp4"))  # the leak fix: original video is gone
+    assert captured["image_path"] is not None
+    frame_name = os.path.basename(captured["image_path"])
+    assert frame_name.startswith("factcheck_frame_") and frame_name.endswith("_fresh_fact_check_video.mp4.jpg")
+    assert os.path.exists(captured["image_path"])  # kept instead of the original
 
 
 def test_fact_check_rejects_invalid_file_and_cleans_up_the_upload():
@@ -3086,8 +3097,11 @@ def test_geolocate_endpoint_persists_the_uploaded_file(monkeypatch):
         resp = client.post("/geolocate", headers=headers,
                             files={"file": ("geo_persist_test.jpg", f, "image/jpeg")})
     assert resp.status_code == 200, resp.text
-    saved_path = os.path.join(main.UPLOAD_DIR, "geo_persist_test.jpg")
-    assert os.path.exists(saved_path)
+    # Saved under a random u<hex>_ prefix (see main._stored_name) -- match
+    # by suffix rather than the exact pre-fix filename.
+    matches = glob.glob(os.path.join(main.UPLOAD_DIR, "*_geo_persist_test.jpg"))
+    assert len(matches) == 1
+    assert os.path.exists(matches[0])
 
 
 def test_geolocate_endpoint_appears_in_recent_geolocations(monkeypatch):
