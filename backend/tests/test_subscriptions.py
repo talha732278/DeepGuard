@@ -540,6 +540,31 @@ def test_me_billing_reports_no_subscription_then_the_current_one(fake_stripe):
     assert sub["credits_per_month"] == 200
 
 
+def test_me_billing_hides_zero_dollar_invoices(fake_stripe):
+    """A scheduled downgrade (or other proration edge case) can leave a real
+    $0 invoice on the account -- true, but confusing to show as a 'payment'.
+    The row stays in the DB, it's just left out of what /me/billing returns."""
+    email, headers = _signup_and_login("mebillingzero", plan=None)
+    session = SessionLocal()
+    try:
+        user = session.query(models.User).filter_by(email=email).first()
+        session.add(models.Payment(
+            user_id=user.id, kind="subscription", description="Starter plan (monthly)",
+            amount_cents=0, currency="usd", stripe_ref="in_zero",
+        ))
+        session.add(models.Payment(
+            user_id=user.id, kind="subscription", description="Pro plan (monthly)",
+            amount_cents=2900, currency="usd", stripe_ref="in_real",
+        ))
+        session.commit()
+    finally:
+        session.close()
+
+    payments_list = client.get("/me/billing", headers=headers).json()["payments"]
+    assert len(payments_list) == 1
+    assert payments_list[0]["amount_cents"] == 2900
+
+
 def test_invoice_paid_arriving_before_checkout_completed_still_activates_the_plan(db, stripe_sub):
     """Stripe doesn't guarantee event order (seen for real: invoice.paid came
     first). The invoice event must create the subscription from Stripe's own

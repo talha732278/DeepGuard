@@ -352,7 +352,11 @@ def billing_summary(db, user):
             ),
         }
     payments_rows = (
-        db.query(models.Payment).filter(models.Payment.user_id == user.id)
+        db.query(models.Payment).filter(
+            models.Payment.user_id == user.id, models.Payment.amount_cents > 0,
+        )  # $0 invoices (e.g. a scheduled downgrade with nothing owed that
+           # cycle) are real but confusing to show as a "payment" -- the
+           # row is still kept in the DB, just not surfaced here.
         .order_by(models.Payment.created_at.desc()).limit(20).all()
     )
     return {
