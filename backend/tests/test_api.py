@@ -20,6 +20,7 @@ import torch
 from fastapi.testclient import TestClient
 from PIL import Image, ImageFilter
 
+import billing
 import models
 from database import SessionLocal
 from main import (
@@ -245,12 +246,60 @@ def _mark_verified(email):
         db.close()
 
 
-def _signup_and_login(tag="user", password="TestPass123!"):
+def _grant_test_credits(email, amount=1000):
+    """Metered endpoints charge credits (billing.py), and a fresh account
+    only has the 3 free signup credits. Most tests are about something
+    else entirely and run several checks as one user, so by default they
+    get a large top-up bucket; test_billing.py opts out to test the real
+    3-credit starting state."""
+    db = SessionLocal()
+    try:
+        user = db.query(models.User).filter(models.User.email == email).first()
+        billing.grant(db, user, "topup", amount, "test fixture credits")
+    finally:
+        db.close()
+
+
+def _disk_path(signed_url):
+    """Heatmap fields in API responses are signed /files/ URLs (gating.py);
+    map one back to the file it points at in the upload folder."""
+    from urllib.parse import urlparse
+    return os.path.join(main.UPLOAD_DIR, os.path.basename(urlparse(signed_url).path))
+
+
+def _set_plan(email, plan, status="active"):
+    """Give an account a subscription row directly. Plans gate the
+    supporting evidence (heatmap, EXIF, C2PA, fingerprint), the PDF report
+    and the extra tools (see gating.py); most tests are about something
+    else and need the complete result, so by default they run as Pro.
+    test_gating.py / test_billing.py opt into the free state with plan=None."""
+    db = SessionLocal()
+    try:
+        user = db.query(models.User).filter(models.User.email == email).first()
+        sub = db.query(models.Subscription).filter(models.Subscription.user_id == user.id).first()
+        if plan is None:
+            if sub:
+                db.delete(sub)
+        else:
+            if not sub:
+                sub = models.Subscription(user_id=user.id)
+                db.add(sub)
+            sub.plan, sub.interval, sub.status = plan, "month", status
+        db.commit()
+    finally:
+        db.close()
+
+
+def _signup_and_login(tag="user", password="TestPass123!", grant_credits=True, plan="pro"):
     email = _unique_email(tag)
     username = _unique_username(tag)
     resp = client.post("/signup", json={"email": email, "username": username, "password": password})
     assert resp.status_code == 200, resp.text
     _mark_verified(email)
+    if grant_credits:
+        _grant_test_credits(email)
+    if plan:
+        _set_plan(email, plan)
     resp = client.post("/login", data={"username": email, "password": password})
     assert resp.status_code == 200, resp.text
     token = resp.json()["access_token"]
@@ -777,8 +826,11 @@ def test_analyze_video_deepfake_real_model_inference():
     heatmap_paths = [e["heatmap_path"] for e in data["timeline"]]
     assert len(set(heatmap_paths)) == len(heatmap_paths)
     for p in heatmap_paths:
-        assert os.path.exists(p)
+        assert os.path.exists(_disk_path(p))
     assert data["heatmap_path"] in heatmap_paths  # the main heatmap IS one of the per-frame ones
+    # ...and the signed link really serves it (the browser loads these as <img src>)
+    served = client.get(heatmap_paths[0])
+    assert served.status_code == 200 and served.content[:2] == b"\xff\xd8"  # a JPEG
     # real technical metadata (codec/fps/resolution), not fabricated
     assert data["file_metadata"] is not None
     assert "fps" in data["file_metadata"] and data["file_metadata"]["fps"] > 0
@@ -837,7 +889,7 @@ def test_analyze_video_ai_generated_real_model_inference():
     assert set(data["class_scores"].keys()) == {"ai_generated", "real"}
     assert isinstance(data["timeline"], list) and len(data["timeline"]) > 0
     heatmap_paths = [e["heatmap_path"] for e in data["timeline"]]
-    assert all(os.path.exists(p) for p in heatmap_paths)
+    assert all(os.path.exists(_disk_path(p)) for p in heatmap_paths)
     assert data["heatmap_path"] in heatmap_paths
 
     meta = data["analysis_meta"]
@@ -1370,8 +1422,6 @@ def test_compute_user_stats_includes_fact_check_breakdown():
 
     assert stats["verdict_breakdown"]["fact_check"] == {"SUPPORTED": 2, "CONTRADICTED": 1}
     assert stats["fact_checks_total"] == 3
-    assert stats["fact_checks_today"] == 2  # only today's rows
-    assert stats["fact_checks_daily_limit"] == main.FACT_CHECK_DAILY_LIMIT
 
 
 def test_compute_user_stats_handles_zero_fact_checks():
@@ -1379,7 +1429,6 @@ def test_compute_user_stats_handles_zero_fact_checks():
     stats = main.compute_user_stats(user, [], [])
     assert stats["verdict_breakdown"]["fact_check"] == {}
     assert stats["fact_checks_total"] == 0
-    assert stats["fact_checks_today"] == 0
 
 
 def test_compute_user_stats_includes_geolocation_breakdown():
@@ -1396,8 +1445,6 @@ def test_compute_user_stats_includes_geolocation_breakdown():
 
     assert stats["geolocations_total"] == 4
     assert stats["geolocation_mismatches"] == 1
-    assert stats["verifications_today"] == 2  # only today's verified rows
-    assert stats["verifications_daily_limit"] == main.STREETVIEW_VERIFY_DAILY_LIMIT
 
 
 def test_compute_user_stats_handles_zero_geolocations():
@@ -1405,7 +1452,6 @@ def test_compute_user_stats_handles_zero_geolocations():
     stats = main.compute_user_stats(user, [], [])
     assert stats["geolocations_total"] == 0
     assert stats["geolocation_mismatches"] == 0
-    assert stats["verifications_today"] == 0
 
 
 def test_get_my_stats_includes_fact_check_fields(monkeypatch):
@@ -1419,7 +1465,6 @@ def test_get_my_stats_includes_fact_check_fields(monkeypatch):
     assert resp.status_code == 200
     data = resp.json()
     assert data["fact_checks_total"] == 1
-    assert data["fact_checks_today"] == 1
     assert data["verdict_breakdown"]["fact_check"]["SUPPORTED"] == 1
 
 
@@ -3325,3 +3370,24 @@ def test_verify_candidates_with_claude_falls_back_on_api_error(monkeypatch, tmp_
     # Comparisons (the real fetched images) are still returned even though
     # the Claude call itself failed -- the fetch work isn't wasted.
     assert len(result["comparisons"]) == 2
+
+
+def test_same_filename_gets_distinct_stored_names_and_displays_original():
+    """Two uploads called photo.jpg must not share a path, or the second
+    would overwrite the first (and its heatmap); the API still shows the
+    original name."""
+    from types import SimpleNamespace
+    import main
+    a = main._stored_name(SimpleNamespace(filename="photo.jpg"))
+    b = main._stored_name(SimpleNamespace(filename="photo.jpg"))
+    assert a != b
+    assert a.endswith("_photo.jpg")
+    assert models.Upload(file_path=os.path.join("uploads", a)).filename == "photo.jpg"
+
+
+def test_stored_name_cannot_escape_the_upload_folder():
+    from types import SimpleNamespace
+    import main
+    name = main._stored_name(SimpleNamespace(filename="../../etc/passwd"))
+    assert "/" not in name and "\\" not in name and name.endswith("_passwd")
+    assert main._stored_name(SimpleNamespace(filename=None)).endswith("_upload")

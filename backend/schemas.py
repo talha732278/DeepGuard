@@ -49,6 +49,9 @@ class UploadOut(BaseModel):
     provenance: Optional[Dict] = None
     analysis_meta: Optional[Dict] = None
     audio_analysis: Optional[Dict] = None
+    # Parts of the result withheld because the account's plan doesn't include
+    # them (see gating.py); empty for paid accounts.
+    locked_sections: List[str] = []
     uploaded_at: datetime
     user_feedback: Optional[str] = None
     review_status: Optional[str] = None
@@ -142,6 +145,52 @@ class DuplicateFile(BaseModel):
     file_hash: str
     count: int
 
+class CheckoutRequest(BaseModel):
+    kind: str                       # "subscription" | "topup"
+    plan: Optional[str] = None
+    interval: Optional[str] = None  # "month" | "year"
+    pack: Optional[str] = None
+
+
+class TeamCreate(BaseModel):
+    name: str
+
+
+class TeamInvite(BaseModel):
+    email: str
+
+
+class TeamAccept(BaseModel):
+    token: str
+
+
+class TeamMemberUpdate(BaseModel):
+    monthly_cap: Optional[int] = None   # null = no limit; 0 = may not spend
+
+
+class ChangePlanRequest(BaseModel):
+    plan: str
+    interval: str
+
+
+class CheckoutOut(BaseModel):
+    url: str
+
+
+class CreditsOut(BaseModel):
+    free: int
+    plan_credits: int
+    topup: int
+    total: int
+    costs: dict[str, int]
+    plan: str = "free"
+    features: List[str] = []
+    team: Optional[dict] = None
+    # What this person can actually spend now: the shared pool, further
+    # limited by their personal monthly allowance if the owner set one.
+    spendable: Optional[int] = None
+
+
 class UserStatsOut(BaseModel):
     email: str
     username: str
@@ -160,9 +209,5 @@ class UserStatsOut(BaseModel):
     scans_over_time: List[DailyActivity]
     duplicate_files: List[DuplicateFile]
     fact_checks_total: int
-    fact_checks_today: int
-    fact_checks_daily_limit: int
     geolocations_total: int
     geolocation_mismatches: int
-    verifications_today: int
-    verifications_daily_limit: int

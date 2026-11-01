@@ -1,4 +1,4 @@
-import os
+import os, re
 from sqlalchemy import JSON, Column, Integer, String, Float, Boolean, DateTime, ForeignKey
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -16,6 +16,7 @@ class User(Base):
     verification_token_expires = Column(DateTime, nullable=True)
     reset_token_hash = Column(String, nullable=True)
     reset_token_expires = Column(DateTime, nullable=True)
+    stripe_customer_id = Column(String, nullable=True, index=True)
     uploads = relationship("Upload", back_populates="owner")
 
 class Upload(Base):
@@ -58,7 +59,10 @@ class Upload(Base):
         """Derived from file_path, not a stored column — the original
         filename was always implicitly present (file_path = UPLOAD_DIR +
         file.filename), just never split out for the API to return."""
-        return os.path.basename(self.file_path) if self.file_path else None
+        if not self.file_path:
+            return None
+        # uploads are stored as u<12 hex>_<original name> (main._stored_name)
+        return re.sub(r"^u[0-9a-f]{12}_", "", os.path.basename(self.file_path))
 
 
 class FactCheck(Base):
@@ -71,6 +75,78 @@ class FactCheck(Base):
     explanation = Column(String, nullable=True)
     sources = Column(JSON, nullable=True)
     media_path = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class CreditTransaction(Base):
+    """Append-only credit ledger — a user's balance is always the sum of
+    their rows, never a mutable counter, so every credit ever granted or
+    spent stays auditable (this is also what the Usage tab will list).
+    `bucket` is "free" (signup grant), "plan" (subscription allotment) or
+    "topup" (one-time packs); `group_id` ties a charge to its refund."""
+    __tablename__ = "credit_transactions"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True)
+    bucket = Column(String)
+    amount = Column(Integer)  # positive = grant/refund, negative = spend
+    reason = Column(String)
+    group_id = Column(String, nullable=True, index=True)
+    # Who triggered a charge. Differs from user_id (whose balance paid) when
+    # a team member spends from the workspace owner's pool.
+    actor_user_id = Column(Integer, nullable=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Subscription(Base):
+    """One row per user (a user has at most one subscription), kept in sync
+    from Stripe webhooks — Stripe is the source of truth, this is a local
+    mirror so the app never has to call Stripe to render a page or check
+    a balance."""
+    __tablename__ = "subscriptions"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), unique=True, index=True)
+    plan = Column(String)               # key in plans.PLANS
+    interval = Column(String)           # "month" | "year"
+    status = Column(String)             # incomplete | active | past_due | canceled
+    stripe_subscription_id = Column(String, unique=True, index=True, nullable=True)
+    current_period_start = Column(DateTime, nullable=True)
+    current_period_end = Column(DateTime, nullable=True)
+    cancel_at_period_end = Column(Boolean, default=False)
+    # Annual plans are paid once a year but credits arrive monthly: this is
+    # when the next monthly allotment is due (None for monthly plans, which
+    # get theirs from each month's paid invoice).
+    next_credit_grant_at = Column(DateTime, nullable=True)
+    # A downgrade is scheduled for the end of the paid period instead of
+    # applied at once: the target plan waits here (and in a Stripe
+    # subscription schedule) until the renewal invoice is paid.
+    pending_plan = Column(String, nullable=True)
+    pending_interval = Column(String, nullable=True)
+    schedule_id = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class StripeEvent(Base):
+    """Every Stripe webhook event id we've handled. Stripe retries and can
+    deliver an event more than once, so the unique id is what makes
+    handling idempotent (no double credit grants)."""
+    __tablename__ = "stripe_events"
+    id = Column(String, primary_key=True)
+    event_type = Column(String)
+    processed_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Payment(Base):
+    """A successful charge, for the user's billing history. Only ever
+    written from verified webhooks, never from client input."""
+    __tablename__ = "payments"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True)
+    kind = Column(String)                # "subscription" | "topup"
+    description = Column(String)
+    amount_cents = Column(Integer)
+    currency = Column(String, default="usd")
+    stripe_ref = Column(String, unique=True, index=True)  # invoice id or checkout session id
+    receipt_url = Column(String, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -108,3 +184,38 @@ class GeolocationCheck(Base):
             "longitude": self.exif_longitude,
             "place_name": self.exif_place_name,
         }
+
+
+class Organization(Base):
+    """A Team workspace. Its credit pool is the owner's ledger."""
+    __tablename__ = "organizations"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String)
+    owner_id = Column(Integer, ForeignKey("users.id"), unique=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Membership(Base):
+    """A person in a workspace. user_id is unique: one workspace per person."""
+    __tablename__ = "memberships"
+    id = Column(Integer, primary_key=True, index=True)
+    org_id = Column(Integer, ForeignKey("organizations.id"), index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), unique=True, index=True)
+    role = Column(String, default="member")      # "admin" | "member"
+    monthly_cap = Column(Integer, nullable=True)  # None = no limit
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Invitation(Base):
+    """Pending invite. Only a hash of the emailed token is stored."""
+    __tablename__ = "invitations"
+    id = Column(Integer, primary_key=True, index=True)
+    org_id = Column(Integer, ForeignKey("organizations.id"), index=True)
+    email = Column(String, index=True)
+    role = Column(String, default="member")
+    token_hash = Column(String, unique=True, index=True)
+    invited_by = Column(Integer, ForeignKey("users.id"))
+    created_at = Column(DateTime, default=datetime.utcnow)
+    expires_at = Column(DateTime)
+    accepted_at = Column(DateTime, nullable=True)
+    revoked = Column(Boolean, default=False)

@@ -1,11 +1,11 @@
-from fastapi import FastAPI, Depends, Form, HTTPException, UploadFile, File
+from fastapi import FastAPI, Depends, Form, HTTPException, Request, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
-import hashlib, json, os, re, secrets, shutil, time, torch, torch.nn as nn
+import hashlib, html, json, os, re, secrets, shutil, time, torch, torch.nn as nn
 from datetime import datetime, timedelta
 from urllib import request as urllib_request, error as urllib_error
 from torchvision import transforms, models as tv_models
@@ -24,7 +24,7 @@ from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
 from pytorch_grad_cam.utils.image import show_cam_on_image
 from facenet_pytorch import InceptionResnetV1
 
-import models, schemas, auth
+import models, schemas, auth, billing, gating, payments, plans, subscriptions, teams
 import fact_check
 import geolocation
 from database import engine, get_db, Base
@@ -143,6 +143,20 @@ if "users" in _inspector.get_table_names():
             # above / the username-and-email-verification incident).
             conn.execute(text("ALTER TABLE users ADD COLUMN reset_token_expires TIMESTAMP"))
             conn.commit()
+    if "stripe_customer_id" not in existing_user_cols:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE users ADD COLUMN stripe_customer_id VARCHAR"))
+            conn.commit()
+    _sub_cols = {c["name"] for c in _inspector.get_columns("subscriptions")}
+    for _col in ("pending_plan", "pending_interval", "schedule_id"):
+        if _col not in _sub_cols:
+            with engine.connect() as conn:
+                conn.execute(text(f"ALTER TABLE subscriptions ADD COLUMN {_col} VARCHAR"))
+                conn.commit()
+    if "actor_user_id" not in {c["name"] for c in _inspector.get_columns("credit_transactions")}:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE credit_transactions ADD COLUMN actor_user_id INTEGER"))
+            conn.commit()
 
 app = FastAPI()
 
@@ -157,7 +171,17 @@ app.add_middleware(
 
 UPLOAD_DIR = "uploads"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
+
+def _stored_name(file):
+    """Name an upload is saved under. A random prefix keeps two users (or
+    two uploads) with the same original filename from overwriting each
+    other's file and heatmap; models.Upload.filename strips it again."""
+    base = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename((file.filename or "upload").replace("\\", "/")))[-80:] or "upload"
+    return f"u{secrets.token_hex(6)}_{base}"
+# NOTE: uploads are deliberately NOT mounted as a public static folder. Heatmaps
+# and thumbnails are paid evidence and are served only through signed,
+# expiring links (GET /files/{name}, see gating.py).
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -750,12 +774,6 @@ def compute_user_stats(user, uploads, fact_checks, geolocations=None):
         activity[day] = activity.get(day, 0) + 1
     scans_over_time = [{"date": d, "count": c} for d, c in sorted(activity.items())]
 
-    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    fact_check_today_count = sum(1 for f in fact_checks if f.created_at >= today_start)
-    verifications_today_count = sum(
-        1 for g in geolocations if g.verified_at is not None and g.verified_at >= today_start
-    )
-
     return {
         "email": user.email,
         "username": user.username,
@@ -782,12 +800,8 @@ def compute_user_stats(user, uploads, fact_checks, geolocations=None):
         "scans_over_time": scans_over_time,
         "duplicate_files": duplicate_files,
         "fact_checks_total": len(fact_checks),
-        "fact_checks_today": fact_check_today_count,
-        "fact_checks_daily_limit": FACT_CHECK_DAILY_LIMIT,
         "geolocations_total": len(geolocations),
         "geolocation_mismatches": sum(1 for g in geolocations if g.mismatch),
-        "verifications_today": verifications_today_count,
-        "verifications_daily_limit": STREETVIEW_VERIFY_DAILY_LIMIT,
     }
 
 # --- Grad-CAM + explanation ---
@@ -1481,15 +1495,16 @@ def analyze_ai_generated_video(frames, filename):
 BREVO_API_KEY = os.getenv("BREVO_API_KEY")
 BREVO_FROM_EMAIL = os.getenv("BREVO_FROM_EMAIL")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
-# A single source of truth for the daily cap — read by both the
-# /fact-check endpoint's cap check and compute_user_stats, so the number
-# is never duplicated as a magic constant in two places.
-FACT_CHECK_DAILY_LIMIT = 10
-# Same single-source-of-truth reasoning as FACT_CHECK_DAILY_LIMIT above,
-# but scoped to Street View verification specifically (not every
-# /geolocate check) — that's the one paid, real-money step in this
-# feature; the base EXIF+GeoCLIP check costs nothing per request.
-STREETVIEW_VERIFY_DAILY_LIMIT = 10
+# Per-user daily safety ceilings, NOT a product limit. Credits (billing.py)
+# are what actually meter usage and pay for each call; these exist only so
+# a stolen login or a runaway script can't burn through a paying user's
+# whole balance (or Google's shared Street View free quota) in minutes.
+# Deliberately high enough that normal use never reaches them, and
+# deliberately not shown anywhere in the UI or the stats API.
+FACT_CHECK_DAILY_LIMIT = 100
+# Scoped to Street View verification specifically (not every /geolocate
+# check) — that's the one step that spends real Google Maps money.
+STREETVIEW_VERIFY_DAILY_LIMIT = 100
 VERIFICATION_TOKEN_TTL_HOURS = 24
 
 def _hash_token(token: str) -> str:
@@ -1532,6 +1547,35 @@ def _send_verification_email(to_email: str, token: str):
             resp.read()
     except urllib_error.URLError as e:
         print(f"WARNING: failed to send verification email to {to_email}: {e}")
+
+def _send_team_invite_email(to_email: str, team_name: str, inviter: str, token: str):
+    """Same Brevo/urllib integration as the verification email. The link
+    opens a public page that carries the token through login/signup."""
+    invite_url = f"{FRONTEND_URL.rstrip('/')}/accept-invite?token={token}"
+    if not BREVO_API_KEY or not BREVO_FROM_EMAIL:
+        print(f"DEV MODE: BREVO_API_KEY/BREVO_FROM_EMAIL not set — team invite link for {to_email}: {invite_url}")
+        return
+    team, who = html.escape(team_name), html.escape(inviter)
+    body = json.dumps({
+        "sender": {"email": BREVO_FROM_EMAIL, "name": "DeepGuard"},
+        "to": [{"email": to_email}],
+        "subject": f"{inviter} invited you to {team_name} on DeepGuard",
+        "htmlContent": (
+            f"<p>{who} invited you to join the <b>{team}</b> workspace on DeepGuard.</p>"
+            f"<p><a href=\"{invite_url}\">Accept the invitation</a></p>"
+            f"<p>Use the account for this email address ({html.escape(to_email)}). "
+            f"The link expires in {teams.INVITE_TTL_DAYS} days.</p>"
+        ),
+    }).encode()
+    req = urllib_request.Request(
+        "https://api.brevo.com/v3/smtp/email", data=body, method="POST",
+        headers={"api-key": BREVO_API_KEY, "Content-Type": "application/json"},
+    )
+    try:
+        with urllib_request.urlopen(req, timeout=10) as resp:
+            resp.read()
+    except urllib_error.URLError as e:
+        print(f"WARNING: failed to send team invite to {to_email}: {e}")
 
 RESET_TOKEN_TTL_HOURS = 1
 
@@ -1740,6 +1784,8 @@ def check_duplicate(payload: schemas.DuplicateCheckRequest, db: Session = Depend
     )
 
 @app.post("/fact-check", response_model=schemas.FactCheckOut)
+@gating.requires_feature("fact_check")
+@billing.charges("fact_check")
 def fact_check_endpoint(
     claim: str = Form(...), upload_id: int = Form(None), file: UploadFile = File(None),
     db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user),
@@ -1751,7 +1797,7 @@ def fact_check_endpoint(
     if today_count >= FACT_CHECK_DAILY_LIMIT:
         raise HTTPException(
             status_code=429,
-            detail=f"You've reached today's limit of {FACT_CHECK_DAILY_LIMIT} fact-checks. Try again tomorrow.",
+            detail="You're sending fact-checks unusually fast. Please try again later.",
         )
 
     media_path = None
@@ -1784,7 +1830,8 @@ def fact_check_endpoint(
         else:
             media_path = upload.file_path
     elif file is not None:
-        file_path = os.path.join(UPLOAD_DIR, file.filename)
+        stored_name = _stored_name(file)
+        file_path = os.path.join(UPLOAD_DIR, stored_name)
         with open(file_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
         try:
@@ -1793,7 +1840,7 @@ def fact_check_endpoint(
                 if not frames:
                     raise ValueError("no frames")
                 mid_frame = frames[len(frames) // 2][0]
-                media_path = os.path.join(UPLOAD_DIR, f"factcheck_frame_{file.filename}.jpg")
+                media_path = os.path.join(UPLOAD_DIR, f"factcheck_frame_{stored_name}.jpg")
                 mid_frame.convert("RGB").save(media_path, quality=90)
                 os.remove(file_path)  # original video is fully superseded by the extracted frame
             else:
@@ -1843,10 +1890,12 @@ def recent_fact_checks(db: Session = Depends(get_db), current_user: models.User 
 
 
 @app.post("/analyze/image", response_model=schemas.UploadOut)
+@billing.charges("image")
 def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(get_db),
                             current_user: models.User = Depends(auth.get_current_user)):
     started_at = time.monotonic()
-    file_path = os.path.join(UPLOAD_DIR, file.filename)
+    stored_name = _stored_name(file)
+    file_path = os.path.join(UPLOAD_DIR, stored_name)
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
@@ -1873,7 +1922,7 @@ def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(g
         heatmap_info = None
     else:
         predicted_class_index = 0 if raw_verdict == "FAKE" else 1
-        heatmap_filename = f"heatmap_{file.filename}.jpg"
+        heatmap_filename = f"heatmap_{stored_name}.jpg"
         heatmap_path = os.path.join(UPLOAD_DIR, heatmap_filename)
         heatmap_info = generate_heatmap(image_model, pil_image, predicted_class_index, heatmap_path)
     explanation = build_explanation(verdict, heatmap_info, quality_issue)
@@ -1897,11 +1946,12 @@ def analyze_image_endpoint(file: UploadFile = File(...), db: Session = Depends(g
     db.add(record)
     db.commit()
     db.refresh(record)
-    return record
+    return _upload_out(db, current_user, record)
 
 VIDEO_DETECTION_TYPES = {"deepfake", "ai_generated"}
 
 @app.post("/analyze/video", response_model=schemas.UploadOut)
+@billing.charges("video")
 def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = Form(...),
                             db: Session = Depends(get_db),
                             current_user: models.User = Depends(auth.get_current_user)):
@@ -1912,7 +1962,8 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
             detail=f"Invalid detection_type '{detection_type}'. Must be one of: {', '.join(VIDEO_DETECTION_TYPES)}.",
         )
 
-    file_path = os.path.join(UPLOAD_DIR, file.filename)
+    stored_name = _stored_name(file)
+    file_path = os.path.join(UPLOAD_DIR, stored_name)
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
@@ -1937,9 +1988,9 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
         raise HTTPException(status_code=400, detail="Could not extract frames from video")
 
     if detection_type == "deepfake":
-        results = analyze_deepfake(frames, file.filename)
+        results = analyze_deepfake(frames, stored_name)
     else:
-        results = analyze_ai_generated_video(frames, file.filename)
+        results = analyze_ai_generated_video(frames, stored_name)
 
     file_hash = sha256_of_file(file_path)
     video_metadata = extract_video_metadata(file_path)
@@ -1975,13 +2026,15 @@ def analyze_video_endpoint(file: UploadFile = File(...), detection_type: str = F
     db.add(record)
     db.commit()
     db.refresh(record)
-    return record
+    return _upload_out(db, current_user, record)
 
 @app.post("/analyze/audio", response_model=schemas.UploadOut)
+@billing.charges("audio")
 def analyze_audio_endpoint(file: UploadFile = File(...), db: Session = Depends(get_db),
                             current_user: models.User = Depends(auth.get_current_user)):
     started_at = time.monotonic()
-    file_path = os.path.join(UPLOAD_DIR, file.filename)
+    stored_name = _stored_name(file)
+    file_path = os.path.join(UPLOAD_DIR, stored_name)
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
@@ -2016,16 +2069,19 @@ def analyze_audio_endpoint(file: UploadFile = File(...), db: Session = Depends(g
     db.add(record)
     db.commit()
     db.refresh(record)
-    return record
+    return _upload_out(db, current_user, record)
 
 @app.post("/geolocate", response_model=schemas.GeolocationCheckOut)
+@gating.requires_feature("geolocation")
+@billing.charges("geolocate")
 def geolocate_endpoint(file: UploadFile = File(...), db: Session = Depends(get_db),
                         current_user: models.User = Depends(auth.get_current_user)):
     """Persists every check (unlike the first cut of this feature, which
     was deliberately stateless) so the user has real history and so
     /geolocate/{id}/verify can look the file back up by id instead of
     requiring a second upload of the same image."""
-    file_path = os.path.join(UPLOAD_DIR, file.filename)
+    stored_name = _stored_name(file)
+    file_path = os.path.join(UPLOAD_DIR, stored_name)
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
@@ -2056,13 +2112,15 @@ def geolocate_endpoint(file: UploadFile = File(...), db: Session = Depends(get_d
     return record
 
 @app.post("/geolocate/{geolocation_id}/verify", response_model=schemas.GeolocationCheckOut)
+@gating.requires_feature("street_view")
+@billing.charges("streetview_verify")
 def verify_geolocation_endpoint(geolocation_id: int, db: Session = Depends(get_db),
                                  current_user: models.User = Depends(auth.get_current_user)):
     """The paid, explicitly-triggered second step: fetches real Street
     View/satellite imagery at this check's own visual candidates and asks
     Claude's vision to compare them against the originally uploaded photo.
-    Capped at STREETVIEW_VERIFY_DAILY_LIMIT/day — the one part of this
-    feature that costs real money per call, unlike the free base check."""
+    Costs credits (billing.py) like every metered call; also subject to
+    the STREETVIEW_VERIFY_DAILY_LIMIT safety ceiling."""
     record = db.query(models.GeolocationCheck).filter(
         models.GeolocationCheck.id == geolocation_id, models.GeolocationCheck.user_id == current_user.id,
     ).first()
@@ -2078,7 +2136,7 @@ def verify_geolocation_endpoint(geolocation_id: int, db: Session = Depends(get_d
     if today_count >= STREETVIEW_VERIFY_DAILY_LIMIT:
         raise HTTPException(
             status_code=429,
-            detail=f"You've reached today's limit of {STREETVIEW_VERIFY_DAILY_LIMIT} Street View verifications. Try again tomorrow.",
+            detail="You're sending Street View verifications unusually fast. Please try again later.",
         )
 
     if not record.visual_candidates:
@@ -2107,7 +2165,202 @@ def recent_geolocations(db: Session = Depends(get_db), current_user: models.User
 
 @app.get("/my-uploads", response_model=list[schemas.UploadOut])
 def get_my_uploads(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
-    return db.query(models.Upload).filter(models.Upload.user_id == current_user.id).order_by(models.Upload.uploaded_at.desc()).all()
+    rows = db.query(models.Upload).filter(models.Upload.user_id == current_user.id).order_by(models.Upload.uploaded_at.desc()).all()
+    unlocked = gating.has_feature(db, current_user, "details")
+    return [_upload_out(db, current_user, row, unlocked) for row in rows]
+
+def _upload_out(db, user, record, unlocked=None):
+    """UploadOut for `user`, with the supporting evidence removed unless
+    their plan includes it (gating.py)."""
+    if unlocked is None:
+        unlocked = gating.has_feature(db, user, "details")
+    return gating.shape_upload(schemas.UploadOut.model_validate(record).model_dump(), unlocked)
+
+@app.get("/files/{name}")
+def get_signed_file(name: str, exp: str = "", sig: str = ""):
+    """Serves a heatmap/thumbnail from the upload folder, but only to
+    someone holding a link the server itself signed (and only until it
+    expires). Replaces the old public /uploads folder."""
+    if not gating.verify_file_signature(name, exp, sig):
+        raise HTTPException(status_code=403, detail="This link is invalid or has expired.")
+    root = os.path.realpath(UPLOAD_DIR)
+    path = os.path.realpath(os.path.join(root, name))
+    if os.path.dirname(path) != root or not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="File not found.")
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=300"})
+
+@app.get("/billing/plans")
+def get_billing_plans():
+    """Public catalogue for the pricing page. Everything comes from
+    plans.py, the same table checkout validates against."""
+    return {
+        "currency": plans.CURRENCY,
+        "payments_enabled": payments.is_configured(),
+        "plans": [
+            {"id": pid, **p, "features": [plans.FEATURE_LABELS[f] for f in plans.features_for(pid)]}
+            for pid, p in plans.PLANS.items()
+        ],
+        "packs": [{"id": pid, **p} for pid, p in plans.TOPUP_PACKS.items()],
+    }
+
+@app.post("/billing/checkout", response_model=schemas.CheckoutOut)
+def billing_checkout(payload: schemas.CheckoutRequest, db: Session = Depends(get_db),
+                      current_user: models.User = Depends(auth.get_current_user)):
+    return subscriptions.create_checkout(
+        db, current_user, payload.kind, plan=payload.plan, interval=payload.interval, pack=payload.pack,
+    )
+
+@app.post("/billing/webhook")
+async def billing_webhook(request: Request, db: Session = Depends(get_db)):
+    """Stripe calls this; there is no user session, so the Stripe signature
+    is the only authentication. Anything unverifiable is rejected before it
+    can touch credits."""
+    payload = await request.body()
+    signature = request.headers.get("stripe-signature", "")
+    try:
+        event = payments.construct_event(payload, signature)
+    except payments.WebhookSignatureError:
+        raise HTTPException(status_code=400, detail="Invalid webhook signature.")
+    return {"status": subscriptions.handle_event(db, event)}
+
+@app.get("/me/billing")
+def get_my_billing(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
+    return subscriptions.billing_summary(db, current_user)
+
+@app.get("/me/credits", response_model=schemas.CreditsOut)
+def get_my_credits(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
+    plan = gating.current_plan(db, current_user)
+    # A workspace member spends (and sees) the shared pool, not their own.
+    payer = teams.pool_owner(db, current_user)
+    balances = billing.get_balances(db, payer or current_user)
+    membership = teams.membership_of(db, current_user) if payer else None
+    if membership:
+        # Members never see the shared pool or its buckets: only their own
+        # allowance (None = no personal limit, shown as "Team credits").
+        mine = teams.allowance(db, current_user)
+        spendable = mine["remaining"]
+        team = {
+            "name": teams._org(db, membership.org_id).name, "role": membership.role,
+            "monthly_limit": mine["monthly_limit"], "used_this_month": mine["used_this_month"],
+            "remaining": mine["remaining"], "resets_on": mine["resets_on"],
+        }
+        return {
+            "free": 0, "plan_credits": 0, "topup": 0, "total": spendable or 0, "costs": billing.COSTS,
+            "plan": plan, "features": list(plans.features_for(plan)), "team": team, "spendable": spendable,
+        }
+    team, spendable = None, balances["total"]
+    return {
+        "free": balances["free"], "plan_credits": balances["plan"], "topup": balances["topup"],
+        "total": balances["total"], "costs": billing.COSTS,
+        "plan": plan, "features": list(plans.features_for(plan)), "team": team,
+        "spendable": spendable,
+    }
+
+@app.get("/team")
+def get_team(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
+    return teams.summary(db, current_user)
+
+@app.post("/team")
+def create_team(payload: schemas.TeamCreate, db: Session = Depends(get_db),
+                current_user: models.User = Depends(auth.get_current_user)):
+    teams.create_team(db, current_user, payload.name)
+    return teams.summary(db, current_user)
+
+@app.post("/team/invitations")
+def invite_to_team(payload: schemas.TeamInvite, db: Session = Depends(get_db),
+                   current_user: models.User = Depends(auth.get_current_user)):
+    invitation, token = teams.create_invitation(db, current_user, payload.email)
+    team_name = teams._org(db, invitation.org_id).name
+    _send_team_invite_email(invitation.email, team_name, current_user.username or current_user.email, token)
+    return teams.summary(db, current_user)
+
+@app.delete("/team/invitations/{invitation_id}")
+def revoke_team_invitation(invitation_id: int, db: Session = Depends(get_db),
+                           current_user: models.User = Depends(auth.get_current_user)):
+    teams.revoke_invitation(db, current_user, invitation_id)
+    return teams.summary(db, current_user)
+
+@app.get("/team/invitations/preview")
+def preview_team_invitation(token: str, db: Session = Depends(get_db)):
+    """Public: lets the accept page say which workspace and which email the
+    invitation is for before the person logs in. Reveals nothing for an
+    invalid or expired token."""
+    return teams.invitation_preview(db, token)
+
+@app.post("/team/invitations/accept")
+def accept_team_invitation(payload: schemas.TeamAccept, db: Session = Depends(get_db),
+                           current_user: models.User = Depends(auth.get_current_user)):
+    teams.accept_invitation(db, current_user, payload.token)
+    return teams.summary(db, current_user)
+
+@app.patch("/team/members/{user_id}")
+def update_team_member(user_id: int, payload: schemas.TeamMemberUpdate, db: Session = Depends(get_db),
+                       current_user: models.User = Depends(auth.get_current_user)):
+    teams.set_member_limit(db, current_user, user_id, payload.monthly_cap)
+    return teams.summary(db, current_user)
+
+@app.delete("/team/members/{user_id}")
+def remove_team_member(user_id: int, db: Session = Depends(get_db),
+                       current_user: models.User = Depends(auth.get_current_user)):
+    teams.remove_member(db, current_user, user_id)
+    return teams.summary(db, current_user)
+
+@app.post("/team/leave")
+def leave_team(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
+    teams.leave(db, current_user)
+    return teams.summary(db, current_user)
+
+@app.get("/team/uploads")
+def get_team_uploads(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
+    """Admins: every workspace member's checks, with the same plan-based
+    shaping as /my-uploads."""
+    unlocked = gating.has_feature(db, current_user, "details")
+    out = []
+    for upload, owner in teams.team_uploads(db, current_user):
+        item = _upload_out(db, current_user, upload, unlocked)
+        item["owner_username"] = owner.username
+        item["owner_email"] = owner.email
+        out.append(item)
+    return out
+
+@app.get("/me/credits/history")
+def get_my_credit_history(limit: int = 50, db: Session = Depends(get_db),
+                          current_user: models.User = Depends(auth.get_current_user)):
+    """The user's own ledger, newest first: what was granted and spent."""
+    limit = max(1, min(limit, 200))
+    rows = (
+        db.query(models.CreditTransaction)
+        .filter(models.CreditTransaction.user_id == current_user.id)
+        .order_by(models.CreditTransaction.created_at.desc(), models.CreditTransaction.id.desc())
+        .limit(limit).all()
+    )
+    return [{"id": r.id, "bucket": r.bucket, "amount": r.amount, "reason": r.reason,
+             "created_at": r.created_at} for r in rows]
+
+@app.post("/billing/cancel")
+def billing_cancel(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
+    return subscriptions.set_cancel_at_period_end(db, current_user, True)
+
+@app.post("/billing/resume")
+def billing_resume(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
+    return subscriptions.set_cancel_at_period_end(db, current_user, False)
+
+@app.delete("/billing/pending-change")
+def billing_cancel_pending_change(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
+    return subscriptions.cancel_pending_change(db, current_user)
+
+@app.post("/billing/change-plan")
+def billing_change_plan(payload: schemas.ChangePlanRequest, db: Session = Depends(get_db),
+                        current_user: models.User = Depends(auth.get_current_user)):
+    return subscriptions.change_plan(db, current_user, payload.plan, payload.interval)
+
+@app.get("/me/payment-method")
+def get_my_payment_method(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
+    return subscriptions.payment_method(db, current_user)
+
+@app.post("/billing/portal", response_model=schemas.CheckoutOut)
+def billing_portal(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
+    return subscriptions.portal_url(db, current_user)
 
 @app.get("/me/stats", response_model=schemas.UserStatsOut)
 def get_my_stats(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
@@ -2117,6 +2370,7 @@ def get_my_stats(db: Session = Depends(get_db), current_user: models.User = Depe
     return compute_user_stats(current_user, uploads, fact_checks, geolocations)
 
 @app.get("/my-uploads/{upload_id}/report")
+@gating.requires_feature("report")
 def download_report(upload_id: int, db: Session = Depends(get_db),
                      current_user: models.User = Depends(auth.get_current_user)):
     """Packages an existing analysis (verdict, confidence, class_scores,
@@ -2219,4 +2473,4 @@ def confirm_verdict(upload_id: int, payload: schemas.ConfirmVerdictRequest,
     record.confirmed_at = datetime.utcnow()
     db.commit()
     db.refresh(record)
-    return record
+    return _upload_out(db, current_user, record)

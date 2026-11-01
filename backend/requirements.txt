@@ -89,3 +89,7 @@ facenet-pytorch==2.5.3
 # Search is a plain REST call via urllib, no SDK needed — see
 # fact_check.py).
 anthropic==0.69.0
+
+# Payments: Stripe Checkout + webhooks (backend/payments.py is the only
+# module that imports it).
+stripe==16.1.0
