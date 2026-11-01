@@ -1890,98 +1890,6 @@ tr:hover td { background: var(--panel2); }
   color: var(--ink-dim);
 }
 
-.geo-showcase-section {
-  padding: 88px 0;
-  border-bottom: 1.5px solid var(--line);
-}
-
-.geo-showcase-wrap {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 56px;
-  align-items: center;
-}
-
-.geo-showcase-copy h2 {
-  font-size: clamp(2rem, 4.4vw, 3rem);
-  margin-top: 16px;
-  margin-bottom: 16px;
-  color: var(--ink);
-}
-
-.geo-showcase-copy p {
-  color: var(--ink-dim);
-  font-size: 0.95rem;
-  font-weight: 500;
-  line-height: 1.6;
-  max-width: 460px;
-}
-
-.geo-showcase-card {
-  margin-top: 28px;
-  padding: 18px 20px;
-  border: 1.5px solid var(--line-bright);
-  border-radius: var(--radius-md);
-  background: var(--panel2);
-  max-width: 400px;
-}
-
-.geo-showcase-card-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font: 700 11px/1 var(--sans);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--pink);
-  margin-bottom: 10px;
-}
-
-.geo-showcase-card-place {
-  font: 700 1.1rem/1.3 var(--sans);
-  color: var(--ink);
-  margin-bottom: 6px;
-}
-
-.geo-showcase-card-note {
-  font: 500 0.85rem/1.5 var(--sans);
-  color: var(--ink-dim);
-}
-
-.geo-showcase-globe {
-  height: 420px;
-}
-
-.globe-tooltip {
-  background: var(--invert-ink);
-  color: var(--invert-bg);
-  padding: 8px 12px;
-  border-radius: var(--radius-sm);
-  white-space: nowrap;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-  transform: translateY(-130%);
-}
-
-.globe-tooltip-place {
-  font: 700 12px/1.3 var(--sans);
-}
-
-.globe-tooltip-note {
-  font: 500 10.5px/1.4 var(--sans);
-  opacity: 0.8;
-  margin-top: 2px;
-}
-
-@media (max-width: 860px) {
-  .geo-showcase-wrap {
-    grid-template-columns: 1fr;
-  }
-  .geo-showcase-globe {
-    height: 320px;
-    order: -1;
-  }
-}
-
 .compare-section {
   padding: 88px 0;
   border-bottom: 1.5px solid var(--line);
@@ -2972,6 +2880,55 @@ thead .cmp-us-col {
   font: 500 11.5px/1.3 var(--sans);
   text-align: center;
   padding: 8px;
+}
+
+.password-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  /* Flex items don't margin-collapse, so the input's own margin-bottom
+     (set by .auth-card input) would otherwise be included INSIDE this
+     wrapper's height, making it taller than the input and pushing the
+     centered toggle icon down. Move that spacing out here instead. */
+  margin-bottom: 14px;
+}
+
+.password-field input {
+  padding-right: 42px;
+  flex: 1;
+  margin-bottom: 0 !important;
+}
+
+/* Overrides the shared .btn/.auth-card button pink-button styling -- this
+   is an icon-only reveal toggle, not an action button -- with !important
+   since it's reused inside multiple ambient button contexts (auth forms,
+   the user-menu change-password form) that each style bare <button>s. */
+.password-field button.password-toggle {
+  all: unset;
+  position: absolute !important;
+  top: 50% !important;
+  right: 4px !important;
+  transform: translateY(-50%) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: var(--radius-sm) !important;
+  background: none !important;
+  color: var(--ink-dim) !important;
+  cursor: pointer !important;
+  box-shadow: none !important;
+}
+
+.password-field button.password-toggle:hover {
+  color: var(--ink) !important;
+  background: none !important;
+  transform: translateY(-50%) !important;
+  box-shadow: none !important;
 }
 
 .geo-comparison-label {

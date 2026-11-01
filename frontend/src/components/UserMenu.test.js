@@ -66,6 +66,19 @@ test('Change Password toggles a real form open and closed', async () => {
   await waitFor(() => expect(screen.queryByPlaceholderText('Current password')).not.toBeInTheDocument());
 });
 
+test('the change-password fields have a show/hide toggle', async () => {
+  await openMenu();
+  fireEvent.click(screen.getByRole('button', { name: /change password/i }));
+
+  const currentInput = screen.getByPlaceholderText('Current password');
+  expect(currentInput).toHaveAttribute('type', 'password');
+
+  const toggles = screen.getAllByRole('button', { name: /show password/i });
+  expect(toggles).toHaveLength(3);
+  fireEvent.click(toggles[0]);
+  expect(currentInput).toHaveAttribute('type', 'text');
+});
+
 test('mismatched new password and confirmation is caught client-side, without calling the API', async () => {
   await openMenu();
   fireEvent.click(screen.getByRole('button', { name: /change password/i }));

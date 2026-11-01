@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { signup, resendVerification, getErrorMessage } from '../api';
 import PasswordChecklist from '../components/PasswordChecklist';
+import PasswordInput from '../components/PasswordInput';
 import { isPasswordStrong } from '../utils/passwordRules';
 
 function Signup() {
@@ -80,7 +81,7 @@ function Signup() {
             title="3-32 characters: letters, numbers, and underscores only"
             required
           />
-          <input type="password" placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} required />
+          <PasswordInput placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} required />
           <PasswordChecklist password={password} />
           <button type="submit" disabled={!isPasswordStrong(password)}>Sign Up</button>
         </form>

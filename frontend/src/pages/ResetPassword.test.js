@@ -38,6 +38,20 @@ test('disables Reset password until the new password satisfies every strength ru
   expect(submitBtn).toBeEnabled();
 });
 
+test('both password fields have a show/hide toggle', () => {
+  renderAt('/reset-password?token=real-token-123');
+  const newPasswordInput = screen.getByPlaceholderText('New password');
+  const confirmInput = screen.getByPlaceholderText('Confirm new password');
+  expect(newPasswordInput).toHaveAttribute('type', 'password');
+  expect(confirmInput).toHaveAttribute('type', 'password');
+
+  const toggles = screen.getAllByRole('button', { name: /show password/i });
+  expect(toggles).toHaveLength(2);
+  fireEvent.click(toggles[0]);
+  expect(newPasswordInput).toHaveAttribute('type', 'text');
+  expect(confirmInput).toHaveAttribute('type', 'password');
+});
+
 test('rejects a mismatched confirmation without calling the API', () => {
   renderAt('/reset-password?token=real-token-123');
 

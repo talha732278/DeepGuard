@@ -5,6 +5,7 @@ import Avatar from './Avatar';
 import ThemeToggle from './ThemeToggle';
 import { useDashboard } from '../context/DashboardContext';
 import { changePassword, getErrorMessage } from '../api';
+import PasswordInput from './PasswordInput';
 
 function UserMenu() {
   const { stats, statsError, onLogout } = useDashboard();
@@ -105,20 +106,17 @@ function UserMenu() {
                   animate={{ opacity: 1, height: 'auto' }}
                   exit={{ opacity: 0, height: 0 }}
                 >
-                  <input
-                    type="password"
+                  <PasswordInput
                     placeholder="Current password"
                     value={currentPassword}
                     onChange={(e) => setCurrentPassword(e.target.value)}
                   />
-                  <input
-                    type="password"
+                  <PasswordInput
                     placeholder="New password (min 8 characters)"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                   />
-                  <input
-                    type="password"
+                  <PasswordInput
                     placeholder="Confirm new password"
                     value={confirmNewPassword}
                     onChange={(e) => setConfirmNewPassword(e.target.value)}

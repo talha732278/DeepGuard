@@ -1,23 +1,6 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import Landing from './Landing';
-
-// three/@react-three/fiber ship source that CRA's bundled babel preset
-// can't transform under Jest (modern class syntax, ESM-only entry points)
-// -- same reasoning as mocking qrcode/react-leaflet elsewhere in this
-// codebase: stub the component so tests exercise Landing's own markup/
-// state around it, not the real WebGL library.
-jest.mock('../components/InteractiveGlobe', () => ({
-  __esModule: true,
-  default: ({ markers, activeMarker, onSelectMarker }) => (
-    <div data-testid="interactive-globe">
-      {markers.map((m) => (
-        <button key={m.id} onClick={() => onSelectMarker(m)}>{m.place}</button>
-      ))}
-      {activeMarker && <span>active:{activeMarker.id}</span>}
-    </div>
-  ),
-}));
 
 function renderPage() {
   return render(<MemoryRouter><Landing isLoggedIn={false} /></MemoryRouter>);
@@ -64,27 +47,5 @@ describe('Landing page — comparison table', () => {
     renderPage();
     const links = screen.getAllByRole('link', { name: 'Model Transparency' });
     expect(links.some((l) => l.getAttribute('href') === '/transparency')).toBe(true);
-  });
-});
-
-describe('Landing page — geolocation globe showcase', () => {
-  it('renders the globe with example markers and a default active result', () => {
-    renderPage();
-    expect(screen.getByRole('heading', { name: 'Where was this actually taken?' })).toBeInTheDocument();
-    expect(screen.getByTestId('interactive-globe')).toBeInTheDocument();
-    expect(screen.getByText('Lahore, Pakistan', { selector: '.geo-showcase-card-place' })).toBeInTheDocument();
-    expect(screen.getByText('EXIF GPS confirmed the visual estimate')).toBeInTheDocument();
-  });
-
-  it('updates the result card when a different marker is selected', () => {
-    renderPage();
-    fireEvent.click(screen.getByRole('button', { name: 'Tokyo, Japan' }));
-    expect(screen.getByText('Tokyo, Japan', { selector: '.geo-showcase-card-place' })).toBeInTheDocument();
-    expect(screen.getByText('Visual estimate only — no EXIF present')).toBeInTheDocument();
-  });
-
-  it('labels the result as an example, not a real stored analysis', () => {
-    renderPage();
-    expect(screen.getByText('Example result')).toBeInTheDocument();
   });
 });
