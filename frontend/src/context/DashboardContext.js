@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useCallback, useEffect } from 'react';
-import { getMyUploads, getMyStats, downloadReport, confirmVerdict, getErrorMessage } from '../api';
+import { getMyUploads, getMyStats, getMyCredits, downloadReport, confirmVerdict, getErrorMessage } from '../api';
 
 // Shared state for every authenticated dashboard page (Overview, Image/Video
 // Checking, History, and the UserMenu) — fetched once in DashboardShell and
@@ -10,6 +10,7 @@ export function DashboardProvider({ onLogout, children }) {
   const [stats, setStats] = useState(null);
   const [statsError, setStatsError] = useState('');
   const [statsLoading, setStatsLoading] = useState(true);
+  const [credits, setCredits] = useState(null);
   const [history, setHistory] = useState([]);
   const [downloadingId, setDownloadingId] = useState(null);
   const [confirmingId, setConfirmingId] = useState(null);
@@ -19,6 +20,16 @@ export function DashboardProvider({ onLogout, children }) {
   // permanently blank dashboard.
   const refreshStats = useCallback(async () => {
     setStatsLoading(true);
+    // Credits ride along with every stats refresh, so every page that
+    // already refreshes stats after a check (all of them do) also updates
+    // the balance pill without a page reload. Kept in its own try so a
+    // credits failure can never take down the stats it sits next to.
+    const creditsPromise = (async () => {
+      try {
+        const res = await getMyCredits();
+        setCredits(res.data);
+      } catch (err) {}
+    })();
     try {
       const res = await getMyStats();
       setStats(res.data);
@@ -26,6 +37,7 @@ export function DashboardProvider({ onLogout, children }) {
     } catch (err) {
       setStatsError(getErrorMessage(err, 'Could not load your account info.'));
     }
+    await creditsPromise;
     setStatsLoading(false);
   }, []);
 
@@ -71,8 +83,16 @@ export function DashboardProvider({ onLogout, children }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Whether the account's plan includes a feature. Treated as available until
+  // the account info has loaded (the server enforces it either way), so a
+  // paid user never sees a lock flash by while the page loads.
+  const hasFeature = useCallback(
+    (feature) => !credits || !Array.isArray(credits.features) || credits.features.includes(feature),
+    [credits],
+  );
+
   const value = {
-    stats, statsLoading, statsError, refreshStats,
+    stats, statsLoading, statsError, refreshStats, credits, hasFeature,
     history, refreshHistory,
     downloadingId, handleDownloadReport,
     confirmingId, handleConfirmVerdict,

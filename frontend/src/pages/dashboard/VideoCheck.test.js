@@ -265,8 +265,8 @@ test('a deepfake scan with several people lists each person with their own verdi
       analysis_meta: {
         face_count: 2,
         people: [
-          { person: 1, verdict: 'REAL', confidence: 90.5, frames_seen: 10, frames_sampled: 10, thumbnail_path: 'uploads/person_clip.mp4_1.jpg' },
-          { person: 2, verdict: 'FACESWAP', confidence: 63.9, frames_seen: 9, frames_sampled: 10, thumbnail_path: 'uploads/person_clip.mp4_2.jpg' },
+          { person: 1, verdict: 'REAL', confidence: 90.5, frames_seen: 10, frames_sampled: 10, thumbnail_path: '/files/person_clip.mp4_1.jpg?exp=9999999999&sig=abc' },
+          { person: 2, verdict: 'FACESWAP', confidence: 63.9, frames_seen: 9, frames_sampled: 10, thumbnail_path: '/files/person_clip.mp4_2.jpg?exp=9999999999&sig=def' },
         ],
       },
     },
@@ -286,7 +286,7 @@ test('a deepfake scan with several people lists each person with their own verdi
   expect(rows[1]).toHaveTextContent('Person 2');
   expect(rows[1]).toHaveTextContent('FACESWAP');
   expect(rows[1]).toHaveTextContent('seen in 9 of 10 sampled frames');
-  expect(screen.getByAltText('Person 2')).toHaveAttribute('src', expect.stringMatching(/\/uploads\/person_clip\.mp4_2\.jpg$/));
+  expect(screen.getByAltText('Person 2')).toHaveAttribute('src', expect.stringMatching(/\/files\/person_clip\.mp4_2\.jpg\?exp=9999999999&sig=def$/));
 });
 
 test('a deepfake scan with a single person shows no separate people list', async () => {

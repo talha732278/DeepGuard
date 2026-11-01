@@ -16,6 +16,11 @@ import AudioCheck from './pages/dashboard/AudioCheck';
 import FactCheck from './pages/dashboard/FactCheck';
 import GeoLocation from './pages/dashboard/GeoLocation';
 import History from './pages/dashboard/History';
+import Plans from './pages/dashboard/Plans';
+import Account from './pages/dashboard/Account';
+import Team from './pages/dashboard/Team';
+import AcceptInvite from './pages/AcceptInvite';
+import Pricing from './pages/Pricing';
 
 function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(!!localStorage.getItem('token'));
@@ -36,6 +41,8 @@ function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/transparency" element={<Transparency />} />
+        <Route path="/pricing" element={<Pricing isLoggedIn={isLoggedIn} />} />
+        <Route path="/accept-invite" element={<AcceptInvite isLoggedIn={isLoggedIn} />} />
         <Route path="/verify/:caseId" element={<Verify />} />
         <Route
           path="/dashboard"
@@ -48,6 +55,9 @@ function App() {
           <Route path="factcheck" element={<FactCheck />} />
           <Route path="geolocation" element={<GeoLocation />} />
           <Route path="history" element={<History />} />
+          <Route path="plans" element={<Plans />} />
+          <Route path="account" element={<Account />} />
+          <Route path="team" element={<Team />} />
         </Route>
         <Route path="*" element={<Navigate to="/" />} />
       </Routes>

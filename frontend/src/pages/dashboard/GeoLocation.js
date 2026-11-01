@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { MapContainer, TileLayer, CircleMarker, Popup } from 'react-leaflet';
+import { Link } from 'react-router-dom';
 import { UploadCloud, MapPin, TriangleAlert, CircleCheck, HelpCircle } from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
 import { geolocate, verifyGeolocation, getRecentGeolocations, getErrorMessage } from '../../api';
 import { useDashboard } from '../../context/DashboardContext';
+import LockedSection from '../../components/LockedSection';
 
 const WORLD_CENTER = [20, 0];
 
@@ -31,7 +33,7 @@ function verificationBannerClass(verdict) {
 }
 
 function GeoLocation() {
-  const { refreshStats } = useDashboard();
+  const { refreshStats, hasFeature } = useDashboard();
   const [file, setFile] = useState(null);
   const [fileName, setFileName] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -87,6 +89,11 @@ function GeoLocation() {
   const view = result ? pickMapView(result) : null;
 
   return (
+    <LockedSection
+      locked={!hasFeature('geolocation')}
+      title="Photo geolocation"
+      description="Find where a photo was taken from its GPS data and visual clues, and see the candidates on a map."
+    >
     <motion.div
       className="card"
       initial={{ opacity: 0, y: 20 }}
@@ -204,9 +211,15 @@ function GeoLocation() {
               </ul>
 
               {!result.verification_verdict ? (
-                <button className="btn analyze-btn geo-verify-btn" onClick={onVerify} disabled={verifying}>
-                  {verifying ? 'Comparing with real street-level imagery…' : 'Verify with Street View'}
-                </button>
+                hasFeature('street_view') ? (
+                  <button className="btn analyze-btn geo-verify-btn" onClick={onVerify} disabled={verifying}>
+                    {verifying ? 'Comparing with real street-level imagery…' : 'Verify with Street View'}
+                  </button>
+                ) : (
+                  <Link to="/dashboard/plans" className="btn analyze-btn geo-verify-btn">
+                    Verify with Street View — available on Pro
+                  </Link>
+                )
               ) : (
                 <div className="geo-verification">
                   <div className={`geo-status-banner ${verificationBannerClass(result.verification_verdict)}`}>
@@ -252,6 +265,7 @@ function GeoLocation() {
         </div>
       )}
     </motion.div>
+    </LockedSection>
   );
 }
 

@@ -30,13 +30,9 @@ export const emptyStats = {
   most_common_format: null,
   scans_over_time: [],
   duplicate_files: [],
-  fact_checks_today: 0,
-  fact_checks_daily_limit: 10,
   fact_checks_total: 0,
   geolocations_total: 0,
   geolocation_mismatches: 0,
-  verifications_today: 0,
-  verifications_daily_limit: 10,
 };
 
 export function makeFile(name, type) {

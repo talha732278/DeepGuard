@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import Sidebar from './Sidebar';
 import UserMenu from './UserMenu';
+import CreditsPill from './CreditsPill';
 import { DashboardProvider } from '../context/DashboardContext';
 
 function DashboardShellInner({ sidebarOpen, setSidebarOpen }) {
@@ -29,6 +30,7 @@ function DashboardShellInner({ sidebarOpen, setSidebarOpen }) {
             </span>
             <span className="console-statusbar-compact">All models <b>ONLINE</b></span>
           </div>
+          <CreditsPill />
           <UserMenu />
         </div>
 

@@ -17,6 +17,9 @@ test('renders all nav items, including Model Transparency', () => {
   expect(screen.getByText('Video Checking')).toBeInTheDocument();
   expect(screen.getByText('Geolocation')).toBeInTheDocument();
   expect(screen.getByText('History')).toBeInTheDocument();
+  expect(screen.getByText('Plans & Credits')).toBeInTheDocument();
+  expect(screen.getByText('Account & Billing')).toBeInTheDocument();
+  expect(screen.getByText('Team')).toBeInTheDocument();
   expect(screen.getByText('Model Transparency')).toBeInTheDocument();
 });
 

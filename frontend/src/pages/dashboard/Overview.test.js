@@ -98,17 +98,18 @@ test('omits the breakdown/duplicate sections for a brand-new user with no scans'
   expect(screen.getByText('—')).toBeInTheDocument();
 });
 
-test('shows the daily fact-check usage counter', async () => {
-  getMyStats.mockResolvedValue({ data: { ...emptyStats, fact_checks_today: 3, fact_checks_daily_limit: 10 } });
+test('does not show any daily usage limit counters', async () => {
+  getMyStats.mockResolvedValue({ data: emptyStats });
   renderWithProviders(<Overview />);
-  expect(await screen.findByText('3/10')).toBeInTheDocument();
-  expect(screen.getByText(/fact-checks today/i)).toBeInTheDocument();
+  await screen.findByText('Avg. Confidence');  // wait for stats to finish loading
+  expect(screen.queryByText(/fact-checks today/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/street view verifications today/i)).not.toBeInTheDocument();
 });
 
 test('shows the Fact Checks row only when at least one exists', async () => {
   getMyStats.mockResolvedValue({ data: { ...emptyStats, fact_checks_total: 0 } });
   renderWithProviders(<Overview />);
-  await screen.findByText(/fact-checks today/i);  // wait for stats to finish loading
+  await screen.findByText('Avg. Confidence');  // wait for stats to finish loading
   expect(screen.queryByText('Fact Checks')).not.toBeInTheDocument();
 });
 
@@ -125,17 +126,10 @@ test('renders fact-check verdict badges when checks exist', async () => {
   expect(screen.getByText('UNCLEAR 1')).toBeInTheDocument();
 });
 
-test('shows the daily Street View verification usage counter', async () => {
-  getMyStats.mockResolvedValue({ data: { ...emptyStats, verifications_today: 2, verifications_daily_limit: 10 } });
-  renderWithProviders(<Overview />);
-  expect(await screen.findByText('2/10')).toBeInTheDocument();
-  expect(screen.getByText(/street view verifications today/i)).toBeInTheDocument();
-});
-
 test('shows the Geolocations row only when at least one exists', async () => {
   getMyStats.mockResolvedValue({ data: { ...emptyStats, geolocations_total: 0 } });
   renderWithProviders(<Overview />);
-  await screen.findByText(/street view verifications today/i);
+  await screen.findByText('Avg. Confidence');
   expect(screen.queryByText('Geolocations')).not.toBeInTheDocument();
 });
 

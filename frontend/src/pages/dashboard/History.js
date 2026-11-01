@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { FileDown } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { FileDown, Lock } from 'lucide-react';
 import { useDashboard } from '../../context/DashboardContext';
 import { getErrorMessage } from '../../api';
 import { badgeClass, detectionLabel, verdictOptionsFor, verdictLabel } from '../../utils/dashboardHelpers';
 
 function History() {
-  const { history, confirmingId, handleConfirmVerdict, downloadingId, handleDownloadReport } = useDashboard();
+  const {
+    history, confirmingId, handleConfirmVerdict, downloadingId, handleDownloadReport, hasFeature,
+  } = useDashboard();
   const [error, setError] = useState('');
 
   const onConfirm = async (id, verdict) => {
@@ -74,16 +77,27 @@ function History() {
                 </td>
                 <td>{new Date(item.uploaded_at).toLocaleString()}</td>
                 <td>
-                  <button
-                    type="button"
-                    className="download-report-icon-btn"
-                    onClick={() => onDownload(item.id)}
-                    disabled={downloadingId === item.id}
-                    aria-label="Download PDF report"
-                    title="Download PDF report"
-                  >
-                    <FileDown size={15} />
-                  </button>
+                  {hasFeature('report') ? (
+                    <button
+                      type="button"
+                      className="download-report-icon-btn"
+                      onClick={() => onDownload(item.id)}
+                      disabled={downloadingId === item.id}
+                      aria-label="Download PDF report"
+                      title="Download PDF report"
+                    >
+                      <FileDown size={15} />
+                    </button>
+                  ) : (
+                    <Link
+                      to="/dashboard/plans"
+                      className="download-report-icon-btn"
+                      aria-label="Upgrade to Starter to download PDF reports"
+                      title="Upgrade to Starter to download PDF reports"
+                    >
+                      <Lock size={15} />
+                    </Link>
+                  )}
                 </td>
               </tr>
             ))}

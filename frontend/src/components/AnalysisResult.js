@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { AlertTriangle, Award, FileDown, HelpCircle } from 'lucide-react';
+import { AlertTriangle, Award, FileDown, HelpCircle, Lock } from 'lucide-react';
 import { useDashboard } from '../context/DashboardContext';
 import { getErrorMessage, factCheck } from '../api';
 import {
@@ -11,13 +11,19 @@ import {
 import VerificationCertificate from './VerificationCertificate';
 import { downloadCertificateImage } from '../utils/downloadCertificate';
 import FactCheckResult from './FactCheckResult';
+import LockedSection from './LockedSection';
+import {
+  EvidencePlaceholder, MetadataPlaceholder, ProvenancePlaceholder, HashPlaceholder,
+} from './LockedPlaceholders';
+import { useUpgrade } from '../hooks/useUpgrade';
 
 // Shared "here's what we found" block — the verdict banner, confirm-verdict
 // prompt, PDF download, evidence hash, signal readout, and the expandable
 // report detail (timeline / metadata / C2PA / Grad-CAM). Used by both
 // ImageCheck and VideoCheck so this logic isn't duplicated per page.
 function AnalysisResult({ result, onResultChange, onError }) {
-  const { confirmingId, handleConfirmVerdict, downloadingId, handleDownloadReport } = useDashboard();
+  const { confirmingId, handleConfirmVerdict, downloadingId, handleDownloadReport, hasFeature } = useDashboard();
+  const { upgrade, busy: upgrading, error: upgradeError } = useUpgrade();
   const [selectedFrame, setSelectedFrame] = useState(null);
   const [generatingCertificate, setGeneratingCertificate] = useState(false);
   const certificateRef = useRef(null);
@@ -34,6 +40,12 @@ function AnalysisResult({ result, onResultChange, onError }) {
   }, [result?.id]);
 
   if (!result) return null;
+
+  // Parts of this result the server withheld because the account's plan
+  // doesn't include them (empty for paid accounts). The data is genuinely
+  // absent; each locked part is shown as a blurred placeholder with an
+  // upgrade button instead.
+  const locked = result.locked_sections || [];
 
   const onConfirm = async (verdict) => {
     onError('');
@@ -129,24 +141,49 @@ function AnalysisResult({ result, onResultChange, onError }) {
               </div>
             )}
             <div className="result-actions">
-              <button
-                type="button"
-                className="download-report-btn"
-                onClick={onDownload}
-                disabled={downloadingId === result.id}
-              >
-                <FileDown size={13} style={{ verticalAlign: -2, marginRight: 6 }} />
-                {downloadingId === result.id ? 'Preparing…' : 'Download Report (PDF)'}
-              </button>
-              <button
-                type="button"
-                className="download-report-btn"
-                onClick={onDownloadCertificate}
-                disabled={generatingCertificate}
-              >
-                <Award size={13} style={{ verticalAlign: -2, marginRight: 6 }} />
-                {generatingCertificate ? 'Preparing…' : 'Download Certificate'}
-              </button>
+              {hasFeature('report') ? (
+                <button
+                  type="button"
+                  className="download-report-btn"
+                  onClick={onDownload}
+                  disabled={downloadingId === result.id}
+                >
+                  <FileDown size={13} style={{ verticalAlign: -2, marginRight: 6 }} />
+                  {downloadingId === result.id ? 'Preparing…' : 'Download Report (PDF)'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="download-report-btn download-report-btn-locked"
+                  onClick={() => upgrade()}
+                  disabled={upgrading}
+                >
+                  <Lock size={13} style={{ verticalAlign: -2, marginRight: 6 }} />
+                  PDF Report — upgrade to Starter
+                </button>
+              )}
+              {hasFeature('certificate') ? (
+                <button
+                  type="button"
+                  className="download-report-btn"
+                  onClick={onDownloadCertificate}
+                  disabled={generatingCertificate}
+                >
+                  <Award size={13} style={{ verticalAlign: -2, marginRight: 6 }} />
+                  {generatingCertificate ? 'Preparing…' : 'Download Certificate'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="download-report-btn download-report-btn-locked"
+                  onClick={() => upgrade()}
+                  disabled={upgrading}
+                >
+                  <Lock size={13} style={{ verticalAlign: -2, marginRight: 6 }} />
+                  Certificate — upgrade to Starter
+                </button>
+              )}
+              {upgradeError && <p className="error-message">{upgradeError}</p>}
             </div>
             <div style={{ position: 'fixed', left: -99999, top: 0 }} aria-hidden="true">
               <VerificationCertificate
@@ -162,6 +199,15 @@ function AnalysisResult({ result, onResultChange, onError }) {
                 confirmed={result.review_status === 'confirmed'}
               />
             </div>
+            {locked.includes('fingerprint') && (
+              <LockedSection
+                compact
+                title="File fingerprint (SHA-256)"
+                description="A unique fingerprint proving this exact file was checked."
+              >
+                <HashPlaceholder />
+              </LockedSection>
+            )}
             {result.file_hash && (
               <div className="evidence-hash">
                 <span className="evidence-hash-label">SHA-256</span>
@@ -197,7 +243,11 @@ function AnalysisResult({ result, onResultChange, onError }) {
               <ul className="people-list">
                 {result.analysis_meta.people.map((p) => (
                   <li className="person-row" key={p.person}>
-                    <img className="person-thumb" src={heatmapUrl(p.thumbnail_path)} alt={`Person ${p.person}`} />
+                    {p.thumbnail_path ? (
+                      <img className="person-thumb" src={heatmapUrl(p.thumbnail_path)} alt={`Person ${p.person}`} />
+                    ) : (
+                      <div className="person-thumb person-thumb-locked" aria-hidden="true"><Lock size={14} /></div>
+                    )}
                     <div className="person-info">
                       <span className="person-name">Person {p.person}</span>
                       <span className="person-seen">seen in {p.frames_seen} of {p.frames_sampled} sampled frames</span>
@@ -214,6 +264,14 @@ function AnalysisResult({ result, onResultChange, onError }) {
             <div className="report-detail">
               <h3>Detection Report</h3>
               <p>{result.explanation}</p>
+              {locked.includes('visual_evidence') && (
+                <LockedSection
+                  title="Heatmap & frame-by-frame view"
+                  description="See exactly where the model looked, and which moments of a video looked manipulated."
+                >
+                  <EvidencePlaceholder />
+                </LockedSection>
+              )}
               {result.timeline && result.timeline.length > 0 && (
                 <div className="frame-timeline">
                   <div className="frame-timeline-label">
@@ -268,6 +326,14 @@ function AnalysisResult({ result, onResultChange, onError }) {
                   </div>
                 </div>
               )}
+              {locked.includes('metadata') ? (
+                <LockedSection
+                  title="File metadata & analysis info"
+                  description="Camera and EXIF details, video codec and technical details of how this file was analysed."
+                >
+                  <MetadataPlaceholder />
+                </LockedSection>
+              ) : (
               <div className="file-metadata">
                 <div className="frame-timeline-label">File metadata</div>
                 {result.file_metadata ? (
@@ -302,6 +368,15 @@ function AnalysisResult({ result, onResultChange, onError }) {
                   </p>
                 )}
               </div>
+              )}
+              {locked.includes('provenance') ? (
+                <LockedSection
+                  title="Content provenance (C2PA)"
+                  description="Whether this file carries signed Content Credentials, and who made it."
+                >
+                  <ProvenancePlaceholder />
+                </LockedSection>
+              ) : (
               <div className="provenance-block">
                 <div className="frame-timeline-label">Content provenance (C2PA)</div>
                 {result.provenance ? (
@@ -339,7 +414,8 @@ function AnalysisResult({ result, onResultChange, onError }) {
                   </p>
                 )}
               </div>
-              {result.analysis_meta && (
+              )}
+              {!locked.includes('metadata') && result.analysis_meta && (
                 <div className="analysis-meta-block">
                   <div className="frame-timeline-label">Analysis info</div>
                   <ul className="metadata-list">
@@ -423,6 +499,11 @@ function AnalysisResult({ result, onResultChange, onError }) {
               )}
             </div>
           )}
+          <LockedSection
+            locked={!hasFeature('fact_check')}
+            title="Fact-check a claim about this upload"
+            description="Check a claim against live web sources with the fact-check assistant."
+          >
           <div className="fact-check-section">
             <h3>Fact-check a claim about this {result.media_type}</h3>
             <textarea
@@ -441,6 +522,7 @@ function AnalysisResult({ result, onResultChange, onError }) {
             {factCheckError && <p className="error-message analyze-error">{factCheckError}</p>}
             <FactCheckResult result={factCheckResult} />
           </div>
+          </LockedSection>
         </div>
       </motion.div>
     </AnimatePresence>

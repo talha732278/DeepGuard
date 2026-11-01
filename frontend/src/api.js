@@ -103,7 +103,42 @@ export const getMyUploads = () => axios.get(`${API_URL}/my-uploads`, authHeader(
 
 export const getMyStats = () => axios.get(`${API_URL}/me/stats`, authHeader());
 
-export const getModelTransparency = () => axios.get(`${API_URL}/model-transparency`);
+export const getMyCredits = () => axios.get(`${API_URL}/me/credits`, authHeader());
+
+// Public catalogue (no auth) -- the same table the backend validates checkout against.
+export const getBillingPlans = () => axios.get(`${API_URL}/billing/plans`);
+
+export const getMyBilling = () => axios.get(`${API_URL}/me/billing`, authHeader());
+
+// body: { kind: 'subscription', plan, interval } or { kind: 'topup', pack }.
+// Resolves to { url } -- the Stripe-hosted checkout page to send the user to.
+export const createCheckout = (body) => axios.post(`${API_URL}/billing/checkout`, body, authHeader());
+
+// Account & billing page.
+export const getCreditHistory = (limit = 50) => axios.get(`${API_URL}/me/credits/history`, { ...authHeader(), params: { limit } });
+export const getPaymentMethod = () => axios.get(`${API_URL}/me/payment-method`, authHeader());
+export const cancelSubscription = () => axios.post(`${API_URL}/billing/cancel`, null, authHeader());
+export const resumeSubscription = () => axios.post(`${API_URL}/billing/resume`, null, authHeader());
+export const cancelPendingChange = () => axios.delete(`${API_URL}/billing/pending-change`, authHeader());
+export const changePlan = (plan, interval) => axios.post(`${API_URL}/billing/change-plan`, { plan, interval }, authHeader());
+// Resolves to { url } -- Stripe's hosted page for updating the card.
+export const createPortalSession = () => axios.post(`${API_URL}/billing/portal`, null, authHeader());
+
+// Team workspaces.
+export const getTeam = () => axios.get(`${API_URL}/team`, authHeader());
+export const createTeam = (name) => axios.post(`${API_URL}/team`, { name }, authHeader());
+export const inviteToTeam = (email) => axios.post(`${API_URL}/team/invitations`, { email }, authHeader());
+export const revokeTeamInvitation = (id) => axios.delete(`${API_URL}/team/invitations/${id}`, authHeader());
+// No auth: the accept page needs this before the person has logged in.
+export const previewTeamInvitation = (token) => axios.get(`${API_URL}/team/invitations/preview`, { params: { token } });
+export const acceptTeamInvitation = (token) => axios.post(`${API_URL}/team/invitations/accept`, { token }, authHeader());
+// monthlyCap: whole number of credits per month, 0 = may not spend, null = no limit
+export const setMemberLimit = (userId, monthlyCap) => axios.patch(`${API_URL}/team/members/${userId}`, { monthly_cap: monthlyCap }, authHeader());
+export const removeTeamMember = (userId) => axios.delete(`${API_URL}/team/members/${userId}`, authHeader());
+export const leaveTeam = () => axios.post(`${API_URL}/team/leave`, null, authHeader());
+export const getTeamUploads = () => axios.get(`${API_URL}/team/uploads`, authHeader());
+
+export const getModelTransparency =() => axios.get(`${API_URL}/model-transparency`);
 
 // No authHeader() — this is the one endpoint a logged-out stranger who
 // scanned a QR code on a printed/forwarded report needs to reach.

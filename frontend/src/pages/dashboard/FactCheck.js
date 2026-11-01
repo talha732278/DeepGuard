@@ -4,10 +4,11 @@ import { UploadCloud } from 'lucide-react';
 import { factCheck, getRecentFactChecks, getErrorMessage } from '../../api';
 import { useDashboard } from '../../context/DashboardContext';
 import FactCheckResult from '../../components/FactCheckResult';
+import LockedSection from '../../components/LockedSection';
 import { badgeClass } from '../../utils/dashboardHelpers';
 
 function FactCheck() {
-  const { refreshStats } = useDashboard();
+  const { refreshStats, hasFeature } = useDashboard();
   const [claim, setClaim] = useState('');
   const [file, setFile] = useState(null);
   const [fileName, setFileName] = useState('');
@@ -44,6 +45,11 @@ function FactCheck() {
   };
 
   return (
+    <LockedSection
+      locked={!hasFeature('fact_check')}
+      title="Fact-check assistant"
+      description="Check a claim against live web sources and get a sourced verdict."
+    >
     <motion.div
       className="card"
       initial={{ opacity: 0, y: 20 }}
@@ -97,6 +103,7 @@ function FactCheck() {
         </div>
       )}
     </motion.div>
+    </LockedSection>
   );
 }
 

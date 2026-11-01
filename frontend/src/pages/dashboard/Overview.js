@@ -66,14 +66,6 @@ function Overview() {
           <div className="profile-stat-value">{stats.average_confidence !== null ? `${stats.average_confidence}%` : '—'}</div>
           <div className="profile-stat-label">Avg. Confidence</div>
         </div>
-        <div className="profile-stat">
-          <div className="profile-stat-value">{stats.fact_checks_today}/{stats.fact_checks_daily_limit}</div>
-          <div className="profile-stat-label">Fact-checks today</div>
-        </div>
-        <div className="profile-stat">
-          <div className="profile-stat-value">{stats.verifications_today}/{stats.verifications_daily_limit}</div>
-          <div className="profile-stat-label">Street View verifications today</div>
-        </div>
       </div>
 
       {(stats.total_scans > 0 || stats.fact_checks_total > 0 || stats.geolocations_total > 0) && (

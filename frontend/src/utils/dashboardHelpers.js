@@ -46,10 +46,14 @@ export const detectionLabel = (item) => {
   return 'Deepfake / Face-Swap Check';
 };
 
+// Heatmaps and thumbnails come back as server-signed, expiring /files/ links
+// (the old public /uploads folder is gone), so they only need the API origin
+// prefixed.
 export const heatmapUrl = (path) => {
   if (!path) return null;
+  if (path.startsWith('/files/')) return `${API_URL}${path}`;
   const filename = path.split(/[/\\]/).pop();
-  return `${API_URL}/uploads/${filename}`;
+  return `${API_URL}/files/${filename}`;
 };
 
 export const sigKind = (key) => {

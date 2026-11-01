@@ -90,6 +90,7 @@ function Landing({ isLoggedIn }) {
           </div>
           <div className="landing-nav-links">
             <ThemeToggle />
+            <Link to="/pricing" className="nav-btn">Pricing</Link>
             <Link to="/transparency" className="nav-btn">Model Transparency</Link>
             {isLoggedIn ? (
               <Link to="/dashboard" className="nav-btn nav-btn-primary">Go to Dashboard</Link>
