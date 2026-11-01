@@ -381,15 +381,3 @@ def test_falls_back_to_the_customers_default_and_returns_none_when_there_is_none
     assert payments.retrieve_default_card("sub_1", "cus_1")["last4"] == "4242"
     _fake_methods(monkeypatch, None, None)
     assert payments.retrieve_default_card("sub_1", "cus_1") is None
-
-
-def test_checkout_is_limited_to_cards(monkeypatch):
-    import stripe
-    seen = {}
-    monkeypatch.setattr(payments, "_key", lambda: "sk_test_x")
-    monkeypatch.setattr(stripe.checkout.Session, "create",
-                        lambda **kw: seen.update(kw) or {"id": "cs_1", "url": "https://x.test"})
-    payments.create_checkout_session(
-        customer_id="cus_1", mode="payment", line_items=[], metadata={},
-        success_url="https://a", cancel_url="https://b")
-    assert seen["payment_method_types"] == ["card"]

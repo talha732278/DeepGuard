@@ -48,9 +48,12 @@ def create_checkout_session(*, customer_id, mode, line_items, metadata,
         "metadata": metadata,
         "success_url": success_url,
         "cancel_url": cancel_url,
-        # Cards only: Link would otherwise be saved as the default payment
-        # method, and the billing page could then no longer show a card.
-        "payment_method_types": ["card"],
+        # NOTE: `payment_method_types` is no longer accepted by Checkout
+        # Session.create (Stripe removed it; confirmed via a real
+        # InvalidRequestError on a live checkout attempt, not assumed).
+        # Which methods Checkout offers (e.g. excluding Link) is now
+        # configured in the Stripe Dashboard under Settings > Payment
+        # methods, not in code.
         "api_key": _key(),
     }
     if mode == "subscription" and subscription_metadata:
