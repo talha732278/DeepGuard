@@ -136,6 +136,9 @@ Backend deploys are automatic too: `.github/workflows/deploy-backend.yml` SSHes 
 - No production deployment/hosting config yet — this is a local-dev setup
 - Full experiment history, including approaches that were tried and *not* adopted, is in `MODEL_CARD.md` — worth reading before trusting any single number here (face-cropping was first tried and rejected on FF++ alone in 2026-09; with Celeb-DF++ added it became a clear win and was adopted 2026-10-23)
 
+##Live Demo##
+url:https://ai-deepfake-detector-nu.vercel.app/
+
 ## Acknowledgments
 
 - [FaceForensics++](https://github.com/ondyari/FaceForensics) — deepfake/face-swap training data
