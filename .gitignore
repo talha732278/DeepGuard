@@ -93,3 +93,23 @@ DeepfakeBench/
 # tools/rclone_auth.log contain a real OAuth access/refresh token in
 # plaintext from the Celeb-DF++ OneDrive download setup)
 tools/
+
+# Root-level tooling artifacts (unrelated to the app — shadcn MCP config)
+/node_modules/
+/package.json
+/package-lock.json
+/skills-lock.json
+
+# Local root-level SQLite dev DB (backend/app.db already ignored above)
+/app.db
+
+# Partial browser downloads
+*.crdownload
+
+# Word lock files
+~$*.docx
+~$*.pptx
+
+# Claude Code agent configs (not project source)
+.agents/
+.mcp.json
